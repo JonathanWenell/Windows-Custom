@@ -8,6 +8,21 @@ pub struct NotchLayout {
     pub y: f32,
 }
 impl NotchLayout {
+    pub fn with_compact(
+        settings: &Settings,
+        natural_height: f32,
+        screen: [f32; 2],
+        needed: f32,
+    ) -> Self {
+        let mut layout = Self::new(settings, natural_height.min(700.0), screen);
+        layout.compact[0] = (settings.compact_width as f32)
+            .max(needed)
+            .min((screen[0] - 24.0).max(1.0));
+        layout.expanded[0] =
+            layout.expanded[0].max((layout.compact[0] + 24.0).min((screen[0] - 24.0).max(1.0)));
+        layout.reveal[0] = layout.reveal[0].max(layout.compact[0]);
+        layout
+    }
     /// Keep the native OpenGL surface and pointer origin fixed while the visible shell changes.
     pub fn viewport(screen: [f32; 2]) -> [f32; 2] {
         let width = 1400.0_f32.min((screen[0] - 24.0).max(1.0));
@@ -49,6 +64,18 @@ impl NotchLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_content_can_widen_beyond_saved_minimum_without_recreating_the_surface() {
+        let mut s = Settings::default();
+        s.compact_width = 180;
+        for screen in [[1920., 1080.], [600., 720.]] {
+            let l = NotchLayout::with_compact(&s, 470., screen, 620.);
+            assert_eq!(l.compact[0], 620_f32.min(screen[0] - 24.));
+            assert!(l.reveal[0] >= l.compact[0]);
+            assert!(l.expanded[0] >= l.compact[0]);
+            assert_eq!(l.viewport, NotchLayout::viewport(screen));
+        }
+    }
     #[test]
     fn width_changes_reflow_the_panel_without_changing_text_or_automatic_height() {
         let mut settings = Settings::default();

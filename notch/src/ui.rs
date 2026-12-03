@@ -25,6 +25,8 @@ use std::{
 
 include!("ui_spatial.rs");
 
+include!("ui_home_extras.rs");
+
 const WHITE: Color32 = Color32::from_rgb(236, 236, 239);
 const MUTED: Color32 = Color32::from_rgb(170, 170, 176);
 const GREEN: Color32 = Color32::from_rgb(138, 220, 159);
@@ -116,11 +118,13 @@ enum Icon {
 }
 
 pub struct Notch {
+    ui_ctx: egui::Context,
     workers: Workers,
     settings: Settings,
     local_time: chrono::DateTime<chrono::Local>,
     history: History,
     media: Media,
+    playback_feedback: crate::playback::Feedback,
     battery: Battery,
     audio: Option<AppAudio>,
     volume_edit: crate::volume::Edit,
@@ -245,6 +249,7 @@ impl Notch {
         } else {
             let (tx, _) = mpsc::channel();
             let (media, _) = mpsc::channel();
+            let (playback, _) = mpsc::channel();
             let (power, _) = mpsc::channel();
             let (search, _) = mpsc::channel();
             let (_, rx) = mpsc::channel();
@@ -252,6 +257,7 @@ impl Notch {
                 Workers {
                     tx,
                     media,
+                    playback,
                     power,
                     search,
                     rx,
@@ -284,7 +290,9 @@ impl Notch {
             workers,
             settings,
             history,
+            ui_ctx: cc.egui_ctx.clone(),
             media: Media::default(),
+            playback_feedback: crate::playback::Feedback::default(),
             battery: Battery::default(),
             audio: None,
             volume_edit: crate::volume::Edit::default(),
@@ -535,6 +543,70 @@ impl Notch {
                         }
                     }
                 }
+                session.capabilities = vec![crate::ai::ModelOption {
+                    id: "gpt-6.2-sol".into(),
+                    default: true,
+                    efforts: vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()],
+                }];
+                session.models = session.capabilities.iter().map(|m| m.id.clone()).collect();
+                if view.contains("usage") && app.settings.ai.provider == crate::ai::Provider::Codex
+                {
+                    session.account.lifetime_tokens = Some(28_697_300_000);
+                    session.account.chats = vec![
+                        crate::ai::ChatUsage {
+                            id: "demo-one".into(),
+                            title: "Notch layout".into(),
+                            project: "Windows Custom".into(),
+                            model: "gpt-6.2-sol".into(),
+                            estimated_usd: Some(12.54),
+                            groups: vec![crate::ai::UsageGroup {
+                                model: "gpt-6.2-sol".into(),
+                                input: 3_100_000,
+                                cached: 1_900_000,
+                                output: 110_000,
+                                ..Default::default()
+                            }],
+                            ..Default::default()
+                        },
+                        crate::ai::ChatUsage {
+                            id: "demo-two".into(),
+                            title: "Dashboard research".into(),
+                            project: "Notes".into(),
+                            model: "gpt-6.2-astra".into(),
+                            groups: vec![crate::ai::UsageGroup {
+                                model: "gpt-6.2-astra".into(),
+                                input: 2_000_000,
+                                cached: 1_500_000,
+                                output: 40_000,
+                                ..Default::default()
+                            }],
+                            ..Default::default()
+                        },
+                        crate::ai::ChatUsage {
+                            id: "demo-three".into(),
+                            title: "Earlier chat".into(),
+                            project: "Notes".into(),
+                            ..Default::default()
+                        },
+                    ];
+                    if view.contains("selected") {
+                        app.settings.ai.scope_thread = Some("demo-one".into());
+                        session.account.selected_chat = Some(session.account.chats[0].clone());
+                    }
+                    if view.contains("current") {
+                        app.ai.overview_notch = true;
+                    }
+                    if view.contains("reset") {
+                        app.ai.reset_review = true;
+                    }
+                }
+                if view.contains("archives") {
+                    app.ai.page = crate::ai::Page::Archives;
+                    app.ai.archives=vec![crate::ai_archive::ArchivedChat{id:7,provider:app.settings.ai.provider,title:"A quieter workspace".into(),model:"gpt-6.2-sol".into(),effort:"high".into(),created:chrono::Utc::now().timestamp(),messages:vec![crate::ai_archive::SavedMessage{role:"user".into(),content:"Help me plan my afternoon.".into()},crate::ai_archive::SavedMessage{role:"assistant".into(),content:"Start with one focused block. Leave a little space between tasks.".into()}],draft:"My next task is…".into(),usage:crate::ai::Usage{input:12480,output:2160,cached:8400,cost:None}}];
+                    if view.contains("detail") {
+                        app.ai.archive_view = Some(7);
+                    }
+                }
                 if view.contains("missing") {
                     session.error =
                         "Couldn’t find the Codex engine. Install the CLI or browse to codex.exe."
@@ -557,6 +629,11 @@ impl Notch {
                 app.settings.compact_play_pause = true;
                 app.settings.compact_next = true;
                 app.settings.click_to_expand = true;
+                if app.preview_view.as_deref() == Some("compact-controls-all") {
+                    app.settings.clock_24h = false;
+                    app.settings.clock_seconds = true;
+                    app.settings.compact_width = 180;
+                }
                 if app.preview_view.as_deref() == Some("compact-controls-clean") {
                     app.settings.compact_battery = false;
                     app.settings.clock_compact = false;
@@ -896,8 +973,36 @@ impl Notch {
         }
         let _ = self.workers.tx.send(command);
     }
-    fn media_command(&self, command: MediaCommand) {
-        let _ = self.workers.media.send(command);
+    fn media_command(&mut self, command: MediaCommand) {
+        self.ui_ctx.request_repaint();
+        if let MediaCommand::Action(action, position) = command {
+            let (id, native) = self.playback_feedback.begin(
+                &self.media.source_id,
+                self.media.playing,
+                action,
+                Instant::now(),
+            );
+            if action == "play" {
+                self.media.playing = !self.media.playing;
+            }
+            if self.preview.is_none()
+                && self
+                    .workers
+                    .playback
+                    .send(crate::playback::Request {
+                        id,
+                        source: self.media.source_id.clone(),
+                        action: native,
+                        position,
+                    })
+                    .is_err()
+            {
+                self.playback_feedback.finish(id, false, &mut self.media);
+                self.status = "Playback controls are unavailable.".into();
+            }
+        } else {
+            let _ = self.workers.media.send(command);
+        }
     }
     fn show(&mut self, tab: Tab, ctx: &egui::Context) {
         self.shortcut_recording = None;
@@ -1043,7 +1148,14 @@ impl Notch {
                         self.audio_snapshot(audio);
                     }
                 }
-                Event::Media(media, battery, audio) => {
+                Event::PlaybackApplied(id, ok) => {
+                    let latest = self.playback_feedback.finish(id, ok, &mut self.media);
+                    if !ok && latest {
+                        self.status = "The media app didn’t accept that command.".into();
+                    }
+                }
+                Event::Media(mut media, battery, audio) => {
+                    self.playback_feedback.reconcile(&mut media, Instant::now());
                     if self.media.source_id != media.source_id {
                         self.volume_error.clear();
                         self.volume_edit.cancel();
@@ -1486,6 +1598,46 @@ impl Notch {
         }
     }
 
+    fn compact_needed(&self, ctx: &egui::Context) -> f32 {
+        let painter = ctx.debug_painter();
+        let time = clock::time(self.local_time.time(), &self.settings);
+        let clock = if self.settings.clock_compact {
+            painter.layout_no_wrap(time, heading(10.5), WHITE).size().x + 14.0
+        } else {
+            0.0
+        };
+        let battery = if self.settings.compact_battery {
+            painter
+                .layout_no_wrap("100%".into(), body_font(9.5), WHITE)
+                .size()
+                .x
+                + 14.0
+        } else {
+            0.0
+        };
+        24.0 + if self.settings.compact_artwork {
+            28.0
+        } else {
+            0.0
+        } + if self.settings.compact_title {
+            112.0
+        } else if self.settings.clock_date && self.settings.clock_compact {
+            82.0
+        } else {
+            0.0
+        } + clock
+            + battery
+            + 28.0
+                * [
+                    self.settings.compact_previous,
+                    self.settings.compact_play_pause,
+                    self.settings.compact_next,
+                ]
+                .into_iter()
+                .filter(|v| *v)
+                .count() as f32
+            + if self.awake_on { 18.0 } else { 0.0 }
+    }
     fn compact_labels(&mut self, ui: &mut egui::Ui, r: Rect) {
         let activity = self.active_timer().end.is_some() || !self.media.title.is_empty();
         let main_is_clock = (!activity || !self.settings.compact_title)
@@ -1568,12 +1720,12 @@ impl Notch {
         ] {
             if show {
                 let button =
-                    Rect::from_center_size(pos2(right - 10.0, r.center().y), vec2(21.0, 24.0));
+                    Rect::from_center_size(pos2(right - 10.0, r.center().y), vec2(25.0, 26.0));
                 if utility_button(ui, button, icon, false, enabled, hint) && self.preview.is_none()
                 {
                     self.media_command(MediaCommand::Action(action, 0.0));
                 }
-                right -= 23.0;
+                right -= 28.0;
             }
         }
         let leading = if self.settings.compact_artwork {
@@ -1581,11 +1733,7 @@ impl Notch {
         } else {
             0.0
         };
-        // At narrow widths the clock takes priority over the optional battery label.
-        if self.settings.compact_battery
-            && (clock_width == 0.0
-                || right - r.left() - leading - clock_width - battery_width >= 24.0)
-        {
+        if self.settings.compact_battery {
             ui.painter().text(
                 pos2(right, r.center().y),
                 Align2::RIGHT_CENTER,
@@ -1595,7 +1743,7 @@ impl Notch {
             );
             right -= battery_width;
         }
-        if let Some(time) = clock.filter(|_| right - r.left() - leading - clock_width >= 16.0) {
+        if let Some(time) = clock {
             ui.painter().text(
                 pos2(right, r.center().y),
                 Align2::RIGHT_CENTER,
@@ -2193,6 +2341,7 @@ impl Notch {
                     self.settings.home_layout = HomeLayout::Grid;
                     self.settings.home_wide = HomeWidget::ALL.to_vec();
                     self.settings.home_split = HomeWidget::ALL.to_vec();
+                    self.settings.home_stack = HomeWidget::ALL.to_vec();
                     self.settings.hidden_tabs.clear();
                 }
             });
@@ -2212,23 +2361,47 @@ impl Notch {
                 (HomeLayout::Split, "Board"),
             ] {
                 if ui.selectable_label(old_layout == layout, label).clicked() {
-                    crate::home_editor::cancel(ui.ctx(), &mut self.settings);
+                    crate::home_board::cancel(ui.ctx(), &mut self.settings);
                     self.settings.home_layout = layout;
                     self.home_content_height = 0.0;
                     if layout.spatial() {
-                        self.settings.panel_width =
-                            if layout == HomeLayout::Wide { 960 } else { 760 };
+                        self.settings.panel_width = match layout {
+                            HomeLayout::Wide => 960,
+                            HomeLayout::Split => 760,
+                            _ => 548,
+                        };
                         self.settings.auto_panel_height = true;
                     }
                 }
             }
         });
         ui.add_space(9.0);
-        if self.settings.home_layout.spatial() {
-            crate::home_board::show(ui, &mut self.settings);
-        } else {
-            crate::home_editor::show(ui, &mut self.settings);
-        }
+        crate::home_board::show(ui, &mut self.settings);
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            for widget in HomeWidget::ALL {
+                let hidden = self.settings.home_hidden.contains(&widget);
+                if ui
+                    .add_enabled(
+                        hidden,
+                        egui::Button::new(format!("+ {}", widget.label())).small(),
+                    )
+                    .clicked()
+                {
+                    let mut slots = self.settings.home_slots().to_vec();
+                    if let (Some(from), Some(to)) = (
+                        slots.iter().position(|w| *w == widget),
+                        slots
+                            .iter()
+                            .position(|w| self.settings.home_hidden.contains(w)),
+                    ) {
+                        slots.swap(from, to);
+                        self.settings.set_home_slots(slots);
+                    }
+                    self.settings.home_hidden.retain(|w| *w != widget);
+                }
+            }
+        });
         divider(ui);
         egui::CollapsingHeader::new("Navigation tabs").show(ui, |ui| {
             ui.label(
@@ -4058,7 +4231,7 @@ impl Notch {
                     switch_row(
                         ui,
                         "Battery on the compact notch",
-                        Some("Hidden automatically if the clock needs the space."),
+                        Some("The small notch widens to fit enabled items."),
                         &mut self.settings.compact_battery,
                     );
                     switch_row(
@@ -4501,9 +4674,7 @@ impl Notch {
         };
         let rows = ctx
             .data(|d| {
-                d.get_temp::<Vec<crate::home_editor::RowTargets>>(egui::Id::new(
-                    "home-editor-targets",
-                ))
+                d.get_temp::<Vec<crate::home_board::Target>>(egui::Id::new("home-board-targets"))
             })
             .unwrap_or_default();
         if test.timer {
@@ -4552,7 +4723,7 @@ impl Notch {
         } else {
             match test.frame {
                 20 => {
-                    if rows.len() != 6 {
+                    if rows.len() != HomeWidget::ALL.len() {
                         test.failures.push("Missing Home block geometry".into());
                     } else {
                         test.origin = rows[0].grip.center();
@@ -4560,7 +4731,7 @@ impl Notch {
                     }
                     test.baseline = self.settings_write_requests.get();
                     test.viewport = self.viewport_updates;
-                    test.before = self.settings.home_order.clone();
+                    test.before = self.settings.home_slots().to_vec();
                 }
                 21 => raw.events.extend([
                     egui::Event::PointerMoved(test.origin),
@@ -4571,7 +4742,7 @@ impl Notch {
                     .push(egui::Event::PointerMoved(test.origin + vec2(12.0, 0.0))),
                 24 => raw.events.push(egui::Event::PointerMoved(test.target)),
                 25 => {
-                    if self.settings.home_order.get(2) != test.before.first() {
+                    if self.settings.home_slots().get(2) != test.before.first() {
                         test.failures.push("Order didn't update while held".into());
                     }
                     self.settings_save_due = Some(Instant::now() - Duration::from_millis(1));
@@ -4598,7 +4769,7 @@ impl Notch {
                             self.settings_write_requests.get() - test.baseline
                         ));
                     }
-                    test.committed = self.settings.home_order.clone();
+                    test.committed = self.settings.home_slots().to_vec();
                 }
                 36 => {
                     if let Some(source) =
@@ -4624,7 +4795,7 @@ impl Notch {
                     modifiers: Default::default(),
                 }),
                 44 => {
-                    if self.settings.home_order != test.committed {
+                    if self.settings.home_slots() != test.committed {
                         test.failures
                             .push("Escape didn't restore the previous order".into());
                     }
@@ -5279,10 +5450,10 @@ impl eframe::App for Notch {
             pos2(cx / scale - self.position.x, cy / scale - self.position.y)
         };
         let was_resizing = self.resize_drag.is_some();
-        if crate::home_editor::is_dragging(ctx)
+        if crate::home_board::is_dragging(ctx)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
-            crate::home_editor::cancel(ctx, &mut self.settings);
+            crate::home_board::cancel(ctx, &mut self.settings);
             self.queue_settings_save();
         }
         let resize_escape = self.resize_input(ctx, local, screen);
@@ -5341,7 +5512,12 @@ impl eframe::App for Notch {
                 panel_height(self.tab)
             }
         } + status_space;
-        let layout = NotchLayout::new(&self.settings, natural_height, screen);
+        let layout = NotchLayout::with_compact(
+            &self.settings,
+            natural_height,
+            screen,
+            self.compact_needed(ctx),
+        );
         let canvas = vec2(layout.viewport[0], layout.viewport[1]);
         let desired_position = pos2(desired_position[0], desired_position[1]);
         let layout_changed = canvas != self.canvas

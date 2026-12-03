@@ -1,3 +1,12 @@
+0.31.0 · Arrange, connect and keep
+
+- A more useful AI workspace: model effort selection, encrypted local chat archives, and separate usage scopes for your Notch conversation, saved chats, account activity or a specific account chat.
+- Richer ChatGPT overview with known API-equivalent cost estimates, cached-token discounts, model/project breakdowns, pricing coverage and readable billion/trillion token counts. Subscription billing is kept separate; unavailable costs stay unknown.
+- Use reported reset credits inside Notch, with an explicit review step, a stable retry ID and refreshed limits. Sign-in completion refreshes the connection automatically.
+- Cards and Stack now share the live placement editor used by Wide and Board. Each preset remembers its arrangement. Add AI, Files, Search and Battery blocks to Home.
+- A dedicated playback command lane, immediate play/pause feedback and asynchronous native requests keep controls responsive while metadata/artwork load.
+- The compact notch widens automatically to fit enabled playback controls, clock and battery.
+
 0.30.0 · Connected AI
 
 AI opens with a provider-aware Overview: live limit windows where supported, model usage from Notch, a daily activity grid and reset-credit availability when reported. ChatGPT uses its Codex engine; desktop Windows packages, per-user installs and current npm layouts are detected without relying on a terminal's PATH. Sign-in is checked, rather than inferred from the presence of an executable.

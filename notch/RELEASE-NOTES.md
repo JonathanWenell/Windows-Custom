@@ -1,13 +1,14 @@
-Windows Custom · Notch 0.30.0 for Windows 10/11 x64.
+Windows Custom · Notch 0.31.0 for Windows 10/11 x64.
 
-- A quieter AI Overview with provider-specific limits, model usage, daily activity and reported reset credits.
-- ChatGPT's bundled Codex engine is detected from Windows app packages, even when Notch is opened from Explorer. Current npm and per-user installations are supported too.
-- Existing sign-in is checked and reused. Compatible engines supply live account limits, daily token activity and models through read-only account requests.
-- Each provider keeps its own model list, conversation and usage. Use ChatGPT, Claude Code, OpenRouter, Ollama or a local OpenAI-compatible server.
-- Cleaner connection status, an executable picker and a connected-model selector in Chat.
+- A more useful AI workspace: model effort selection, encrypted local chat archives, and separate usage scopes for your Notch conversation, saved chats, account activity or a specific account chat.
+- Richer ChatGPT overview with known API-equivalent cost estimates, cached-token discounts, model/project breakdowns, pricing coverage and readable billion/trillion token counts. Subscription billing is kept separate; unavailable costs stay unknown.
+- Use reported reset credits inside Notch, with an explicit review step, a stable retry ID and refreshed limits. Sign-in completion refreshes the connection automatically.
+- Cards and Stack now share the live placement editor used by Wide and Board. Each preset remembers its arrangement. Add AI, Files, Search and Battery blocks to Home.
+- A dedicated playback command lane, immediate play/pause feedback and asynchronous native requests keep controls responsive while metadata/artwork load.
+- The compact notch widens automatically to fit enabled playback controls, clock and battery.
 
-The selected connection is checked once on opening AI; later refreshes are manual. No automatic prompts, sign-in or reset-credit consumption. Unsupported data stays unavailable rather than being estimated. Aggregate Notch usage is kept only for this run; conversations stay in memory.
+The selected connection is checked once on opening; later refreshes are manual. No prompts, sign-in or resets start automatically. Chat archives stay on this PC and use Windows encryption. See AI.md for the sources and limits of each provider's data.
 
 Use Setup.exe, or extract Portable.zip and open the top-level Notch.exe. Quit an older running copy from the tray before switching copies. This remains an early unsigned release with manual updates.
 
-Validation covers automated tests, native previews and a read-only connection check using the installed desktop engine without a terminal PATH. Paid generation, reset redemption, provider sign-in and fresh-profile installer execution were not performed.
+Validation uses automated tests, native previews, simulated providers and an actual read-only account query without a terminal PATH. Paid generation, real reset redemption, provider sign-in and fresh-profile installer execution were not performed.

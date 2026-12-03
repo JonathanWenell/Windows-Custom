@@ -1,4 +1,4 @@
-WINDOWS CUSTOM · NOTCH 0.30.0 — Rust desktop companion for Windows
+WINDOWS CUSTOM · NOTCH 0.31.0 — Rust desktop companion for Windows
 
 RUN
 Double-click Run.cmd. It opens the current build, refreshes the stable Notch.exe
@@ -9,6 +9,11 @@ You can also use the per-user Windows installer and its Start menu shortcut.
 No .NET runtime, browser, web server or account is required to run Notch.
 
 WHAT'S NEW
+0.31 adds effort selection, encrypted local chat archives, scoped usage, known
+API-equivalent estimates with coverage, and explicit in-app reset-credit use.
+Cards and Stack gain live placement, with optional AI/Files/Search/Battery blocks.
+Playback runs on its own control lane. The small notch widens to fit enabled items.
+
 0.30 adds the connected AI Overview: limits, model usage, an activity grid and
 reported reset credits. ChatGPT's bundled Codex engine can be detected from Windows
 app packages without a terminal PATH. Existing sign-in is checked and reused.
@@ -36,7 +41,7 @@ AI combines Chat, Usage and Connections. Choose Codex, Claude Code, OpenRouter,
 Ollama or a local OpenAI-compatible server. Use your own provider sign-in, key or
 local model. See AI.md for setup. Limits are reported only when real data exists;
 unknown and expired snapshots are labelled. Keys are encrypted with Windows DPAPI
-and excluded from backups/imports. Chats stay in memory until you quit. No clipboard,
+and excluded from backups/imports. Chats stay in memory unless explicitly archived with Windows encryption. No clipboard,
 screenshots or files are automatically attached. Cloud AI receives messages you send.
 
 Manual release checks now use JonathanWenell/Windows-Custom on GitHub. Downloads

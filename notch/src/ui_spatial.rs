@@ -177,13 +177,14 @@ impl Notch {
                                 self.tab = Tab::Timer;
                             }
                         }
+                        _ => self.spatial_extra(ui, r, widget),
                     }
                 },
             );
         }
     }
     fn spatial_media(&mut self, ui: &mut egui::Ui, r: Rect) {
-        let bar = r.height() < 70.0;
+        let bar = r.height() < 126.0;
         let narrow = r.width() < 300.0;
         let tiny = r.width() < 180.0;
         let size = if bar {
@@ -214,7 +215,7 @@ impl Notch {
             art.right() + 12.0
         };
         let controls_y = if bar {
-            r.center().y
+            r.top() + 28.0
         } else if tiny {
             r.top() + 106.0
         } else if narrow {
@@ -328,7 +329,7 @@ impl Notch {
                 self.media_command(MediaCommand::Action(action, 0.0));
             }
         }
-        if !bar {
+        if r.height() >= 80.0 {
             let source = self.media.source_id.clone();
             let enabled = self
                 .audio

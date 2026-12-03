@@ -48,6 +48,12 @@ pub enum LocalApi {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub codex_effort: String,
+    pub claude_effort: String,
+    pub openrouter_effort: String,
+    pub history_limit: usize,
+    #[serde(skip)]
+    pub scope_thread: Option<String>,
     pub provider: Provider,
     pub codex_path: String,
     pub claude_path: String,
@@ -61,6 +67,11 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            codex_effort: String::new(),
+            claude_effort: String::new(),
+            openrouter_effort: String::new(),
+            history_limit: 20,
+            scope_thread: None,
             provider: Provider::Codex,
             codex_path: String::new(),
             claude_path: String::new(),
@@ -75,6 +86,20 @@ impl Default for Preferences {
 }
 impl Preferences {
     pub fn normalize(&mut self) {
+        self.history_limit = self.history_limit.clamp(1, 100);
+        for effort in [
+            &mut self.codex_effort,
+            &mut self.claude_effort,
+            &mut self.openrouter_effort,
+        ] {
+            if effort.len() > 32
+                || !effort
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                effort.clear();
+            }
+        }
         for value in [
             &mut self.codex_model,
             &mut self.claude_model,
@@ -110,7 +135,7 @@ pub struct Message {
     pub role: &'static str,
     pub content: String,
 }
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct Usage {
     pub input: u64,
     pub output: u64,
@@ -139,6 +164,34 @@ pub struct Account {
     pub streak: Option<u64>,
     pub reset_credits: Option<u64>,
     pub reset_expiry: Option<i64>,
+    pub chats: Vec<ChatUsage>,
+    pub selected_chat: Option<ChatUsage>,
+    pub data_note: String,
+}
+#[derive(Default, Clone, Debug)]
+pub struct UsageGroup {
+    pub model: String,
+    pub input: u64,
+    pub cached: u64,
+    pub output: u64,
+    pub speed: String,
+    pub estimated_credits: u64,
+}
+#[derive(Default, Clone, Debug)]
+pub struct ChatUsage {
+    pub id: String,
+    pub title: String,
+    pub project: String,
+    pub model: String,
+    pub estimated_usd: Option<f64>,
+    pub native_usd: Option<f64>,
+    pub groups: Vec<UsageGroup>,
+}
+#[derive(Default, Clone)]
+pub struct ModelOption {
+    pub id: String,
+    pub default: bool,
+    pub efforts: Vec<String>,
 }
 #[derive(Default, Clone, Debug)]
 pub struct Daily {
@@ -191,7 +244,7 @@ impl Metrics {
         }
     }
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Conversation {
     pub messages: Vec<Message>,
     pub usage: Usage,
@@ -200,6 +253,7 @@ pub struct Conversation {
     pub error: String,
     pub models: Vec<String>,
     pub metrics: Metrics,
+    pub capabilities: Vec<ModelOption>,
 }
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Page {
@@ -207,6 +261,7 @@ pub enum Page {
     Chat,
     Usage,
     Connections,
+    Archives,
 }
 pub enum Event {
     Delta(String),
@@ -214,6 +269,8 @@ pub enum Event {
     Usage(Usage),
     Account(Account),
     Models(Vec<String>),
+    Capabilities(Vec<ModelOption>),
+    ResetOutcome(String),
     Finished(Result<(), String>),
 }
 pub struct Sink {
@@ -239,6 +296,9 @@ struct Work {
     model: String,
 }
 pub struct Panel {
+    archive_rx: Option<mpsc::Receiver<Result<Vec<crate::ai_archive::ArchivedChat>, String>>>,
+    archive_clear: Option<usize>,
+    pub login: Option<(std::process::Child, Preferences)>,
     pub root: PathBuf,
     pub conversations: [Conversation; 4],
     pub page: Page,
@@ -247,13 +307,26 @@ pub struct Panel {
     pub key_saved: bool,
     pub focus_draft: bool,
     pub checked: [bool; 4],
+    pub overview_notch: bool,
+    pub overview_archive: Option<u64>,
+    pub reset_review: bool,
+    pub reset_key: Option<String>,
+    pub archives: Vec<crate::ai_archive::ArchivedChat>,
+    pub archive_error: String,
+    archive_read_only: bool,
+    pub archive_view: Option<u64>,
+    pub archive_cache: Option<Arc<crate::ai_archive::ArchivedChat>>,
     work: Option<Work>,
 }
 impl Panel {
     pub fn new(root: PathBuf) -> Self {
         let key_saved = root.join("Connections/openrouter.key.enc").is_file();
+        let (archives, archive_error, archive_read_only) = match crate::ai_archive::load(&root) {
+            Ok(chats) => (chats, String::new(), false),
+            Err(e) => (Vec::new(), e, true),
+        };
         Self {
-            root,
+            root: root.clone(),
             conversations: std::array::from_fn(|_| Conversation::default()),
             page: Page::Usage,
             key_input: String::new(),
@@ -261,11 +334,136 @@ impl Panel {
             key_saved,
             focus_draft: false,
             checked: [false; 4],
+            overview_notch: false,
+            overview_archive: None,
+            reset_review: false,
+            reset_key: std::fs::read_to_string(root.join("AI/reset-pending.txt"))
+                .ok()
+                .filter(|s| s.len() < 200),
+            archives,
+            archive_error,
+            archive_read_only,
+            archive_view: None,
+            archive_cache: None,
+            archive_rx: None,
+            archive_clear: None,
+            login: None,
             work: None,
         }
     }
     pub fn busy(&self) -> bool {
         self.work.is_some()
+    }
+    pub fn archive_busy(&self) -> bool {
+        self.archive_rx.is_some()
+    }
+    fn save_archives(&mut self, chats: Vec<crate::ai_archive::ArchivedChat>, ctx: egui::Context) {
+        let root = self.root.clone();
+        let (tx, rx) = mpsc::channel();
+        self.archive_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = crate::ai_archive::save(&root, &chats).map(|_| chats);
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+    pub fn archive_current(&mut self, prefs: &Preferences, ctx: egui::Context) {
+        if self.archive_read_only {
+            return;
+        }
+        if self.busy() || self.archive_busy() {
+            return;
+        }
+        let s = &self.conversations[prefs.provider.index()];
+        if s.messages.is_empty() && s.draft.is_empty() {
+            return;
+        }
+        let now = chrono::Utc::now();
+        let id = now.timestamp_micros().max(0) as u64;
+        let title = s
+            .messages
+            .iter()
+            .find(|m| m.role == "user")
+            .map(|m| m.content.chars().take(70).collect())
+            .unwrap_or_else(|| "Draft".into());
+        let effort: &str = match prefs.provider {
+            Provider::Codex => &prefs.codex_effort,
+            Provider::Claude => &prefs.claude_effort,
+            Provider::OpenRouter => &prefs.openrouter_effort,
+            _ => "",
+        };
+        let chat = crate::ai_archive::ArchivedChat {
+            id,
+            provider: prefs.provider,
+            title,
+            model: prefs.model().into(),
+            effort: effort.into(),
+            created: now.timestamp(),
+            messages: s
+                .messages
+                .iter()
+                .map(|m| crate::ai_archive::SavedMessage {
+                    role: m.role.into(),
+                    content: m.content.clone(),
+                })
+                .collect(),
+            draft: s.draft.clone(),
+            usage: s.usage.clone(),
+        };
+        let mut chats = self.archives.clone();
+        chats.insert(0, chat);
+        self.archive_clear = Some(prefs.provider.index());
+        self.save_archives(chats, ctx);
+    }
+    pub fn delete_archive(&mut self, id: u64, ctx: egui::Context) {
+        if self.archive_read_only {
+            return;
+        }
+        if self.archive_busy() {
+            return;
+        }
+        let chats = self
+            .archives
+            .iter()
+            .filter(|c| c.id != id)
+            .cloned()
+            .collect();
+        self.save_archives(chats, ctx);
+        self.archive_view = None;
+    }
+    pub fn sign_in(&mut self, prefs: &Preferences) {
+        match crate::ai_cli::login(prefs) {
+            Ok(child) => {
+                self.login = Some((child, prefs.clone()));
+                self.connection_note =
+                    "Finish sign-in; the connection will refresh automatically.".into();
+            }
+            Err(e) => self.connection_note = e,
+        }
+    }
+    pub fn use_reset(&mut self, prefs: &Preferences, ctx: egui::Context) {
+        if self.busy() {
+            return;
+        }
+        let key = self
+            .reset_key
+            .get_or_insert_with(|| {
+                format!(
+                    "notch-{}-{}",
+                    std::process::id(),
+                    chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+                )
+            })
+            .clone();
+        let prefs = prefs.clone();
+        let root = self.root.clone();
+        let Some(sink) = self.start(prefs.clone(), ctx, false) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let result = crate::ai_codex::reset(&prefs, &root, &sink, &key);
+            sink.send(Event::Finished(result));
+        });
     }
     pub fn provider_changed(&mut self) {
         self.connection_note.clear();
@@ -302,6 +500,44 @@ impl Panel {
         Some(Sink { tx, ctx, cancel })
     }
     pub fn poll(&mut self, _ctx: &egui::Context) {
+        if let Some(result) = self.archive_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.archive_rx = None;
+            match result {
+                Ok(chats) => {
+                    self.archives = chats;
+                    if let Some(index) = self.archive_clear.take() {
+                        let s = &mut self.conversations[index];
+                        s.messages.clear();
+                        s.draft.clear();
+                        s.usage = Usage::default();
+                    }
+                    self.archive_error.clear();
+                }
+                Err(e) => {
+                    self.archive_clear = None;
+                    self.archive_error = e;
+                }
+            }
+        }
+        let login_done = self.login.as_mut().and_then(|(child, prefs)| {
+            child
+                .try_wait()
+                .ok()
+                .flatten()
+                .map(|status| (status.success(), prefs.clone()))
+        });
+        if let Some((ok, prefs)) = login_done {
+            self.login = None;
+            if ok {
+                self.checked[prefs.provider.index()] = false;
+                self.connection_note = "Sign-in finished. Reading your account…".into();
+                if !self.busy() {
+                    self.refresh(&prefs, _ctx.clone());
+                }
+            } else {
+                self.connection_note = "Sign-in did not finish. You can try again.".into();
+            }
+        }
         let mut done = false;
         if let Some(work) = &self.work {
             let session = &mut self.conversations[work.provider.index()];
@@ -341,6 +577,12 @@ impl Panel {
                     }
                     Ok(Event::Account(account)) => session.account = account,
                     Ok(Event::Models(models)) => session.models = models,
+                    Ok(Event::Capabilities(models)) => session.capabilities = models,
+                    Ok(Event::ResetOutcome(message)) => {
+                        self.connection_note = message;
+                        self.reset_review = false;
+                        self.reset_key = None;
+                    }
                     Ok(Event::Finished(result)) => {
                         if result.is_ok() && work.chat {
                             session.account.ready = Some(true);
@@ -378,6 +620,9 @@ impl Panel {
         }
     }
     pub fn send_chat(&mut self, prefs: &Preferences, ctx: egui::Context) {
+        if self.archive_busy() {
+            return;
+        }
         if self.busy() {
             return;
         }
@@ -500,6 +745,52 @@ pub fn read_key(root: &std::path::Path) -> Result<zeroize::Zeroizing<String>, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+    #[test]
+    fn archiving_commits_before_clearing_and_a_damaged_vault_is_not_overwritten() {
+        let root = std::env::temp_dir().join(format!(
+            "notch-panel-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        let ctx = egui::Context::default();
+        let prefs = Preferences::default();
+        let mut panel = Panel::new(root.clone());
+        panel.conversations[0].messages.push(Message {
+            role: "user",
+            content: "Archive fixture".into(),
+        });
+        panel.conversations[0].draft = "Unsent draft".into();
+        panel.archive_current(&prefs, ctx.clone());
+        assert!(panel.archive_busy());
+        assert_eq!(panel.conversations[0].draft, "Unsent draft");
+        let start = Instant::now();
+        while panel.archive_busy() && start.elapsed() < Duration::from_secs(3) {
+            panel.poll(&ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(panel.archive_error.is_empty());
+        assert_eq!(panel.archives.len(), 1);
+        assert!(panel.conversations[0].messages.is_empty());
+        assert_eq!(
+            crate::ai_archive::load(&root).unwrap()[0].draft,
+            "Unsent draft"
+        );
+        drop(panel);
+        std::fs::write(root.join("AI/chats.enc"), b"damaged fixture").unwrap();
+        let mut panel = Panel::new(root.clone());
+        panel.conversations[0].draft = "Keep me".into();
+        panel.archive_current(&prefs, ctx);
+        assert!(!panel.archive_busy());
+        assert!(!panel.archive_error.is_empty());
+        assert_eq!(panel.conversations[0].draft, "Keep me");
+        assert_eq!(
+            std::fs::read(root.join("AI/chats.enc")).unwrap(),
+            b"damaged fixture"
+        );
+        drop(panel);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn provider_switch_clears_transient_key_text_but_keeps_each_providers_models_and_usage() {
         let mut p = Panel::new(PathBuf::new());

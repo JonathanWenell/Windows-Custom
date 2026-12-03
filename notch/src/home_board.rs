@@ -12,16 +12,57 @@ pub fn slots(layout: HomeLayout, width: f32) -> Vec<Rect> {
     let rect = |x, y, w, h| Rect::from_min_size(pos2(x, y), vec2(w, h));
     if layout == HomeLayout::Wide {
         let quarter = (half - gap) * 0.5;
-        vec![
+        let mut result = vec![
             rect(0., 0., half, 164.),
             rect(half + gap, 0., quarter, 164.),
             rect(half + gap + quarter + gap, 0., quarter, 164.),
             rect(0., 172., width, 54.),
             rect(0., 234., half, 104.),
             rect(half + gap, 234., half, 104.),
-        ]
+        ];
+        for i in 0..4 {
+            result.push(rect(
+                (i % 2) as f32 * (half + gap),
+                346.0 + (i / 2) as f32 * 112.0,
+                half,
+                104.0,
+            ));
+        }
+        result
+    } else if layout == HomeLayout::Grid {
+        let mut result = vec![
+            rect(0., 0., width, 164.),
+            rect(0., 172., half, 84.),
+            rect(half + gap, 172., half, 84.),
+            rect(0., 264., width, 54.),
+        ];
+        for i in 0..6 {
+            result.push(rect(
+                (i % 2) as f32 * (half + gap),
+                326. + (i / 2) as f32 * 112.,
+                half,
+                104.,
+            ));
+        }
+        result
+    } else if layout == HomeLayout::Stack {
+        let mut top = 0.;
+        (0..HomeWidget::ALL.len())
+            .map(|i| {
+                let h = if i == 0 {
+                    164.
+                } else if i == 3 {
+                    54.
+                } else {
+                    104.
+                };
+                let r = rect(0., top, width, h);
+                top += h + gap;
+                r
+            })
+            .collect()
     } else {
-        (0..6)
+        (0..HomeWidget::ALL.len())
             .map(|i| {
                 rect(
                     (i % 2) as f32 * (half + gap),
@@ -54,6 +95,7 @@ struct Drag {
 struct State {
     drag: Option<Drag>,
     positions: HashMap<HomeWidget, [Spring; 2]>,
+    layout: Option<HomeLayout>,
 }
 fn key() -> egui::Id {
     egui::Id::new("home-spatial-editor")
@@ -90,17 +132,45 @@ pub fn show(ui: &mut egui::Ui, settings: &mut Settings) -> Vec<Target> {
         .ctx()
         .data(|d| d.get_temp::<State>(key()))
         .unwrap_or_default();
+    if state.layout != Some(settings.home_layout) {
+        state.positions.clear();
+        state.drag = None;
+        state.layout = Some(settings.home_layout);
+    }
     let width = ui.available_width();
     let geometry = slots(settings.home_layout, width);
-    let scale = 0.72;
-    let height = geometry
-        .iter()
-        .map(|r| r.bottom() * scale)
-        .fold(0., f32::max);
+    let scale = if settings.home_layout == HomeLayout::Stack {
+        0.38
+    } else {
+        0.58
+    };
+    let height = if settings.home_layout == HomeLayout::Stack {
+        geometry.len() as f32 * 46.0 + 20.0
+    } else {
+        geometry
+            .iter()
+            .map(|r| r.bottom() * scale)
+            .fold(0., f32::max)
+    };
     let (board, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let rects: Vec<_> = geometry
         .iter()
-        .map(|r| {
+        .enumerate()
+        .map(|(i, r)| {
+            if settings.home_layout == HomeLayout::Stack {
+                return Rect::from_min_size(
+                    board.min
+                        + vec2(
+                            0.,
+                            if i == 0 {
+                                0.
+                            } else {
+                                66. + (i - 1) as f32 * 46.
+                            },
+                        ),
+                    vec2(width, if i == 0 { 60. } else { 40. }),
+                );
+            }
             Rect::from_min_size(
                 board.min + vec2(r.left(), r.top() * scale),
                 vec2(r.width(), r.height() * scale),
@@ -117,6 +187,11 @@ pub fn show(ui: &mut egui::Ui, settings: &mut Settings) -> Vec<Target> {
         if drag.layout != settings.home_layout {
             state.drag = None;
         } else if let Some(at) = pointer {
+            if at.y > ui.clip_rect().bottom() - 25.0 {
+                ui.scroll_with_delta(vec2(0.0, -260.0 * ui.input(|i| i.stable_dt)));
+            } else if at.y < ui.clip_rect().top() + 25.0 {
+                ui.scroll_with_delta(vec2(0.0, 260.0 * ui.input(|i| i.stable_dt)));
+            }
             if let Some(to) = rects.iter().position(|r| r.contains(at)) {
                 if to != drag.over {
                     let mut order = settings.home_slots().to_vec();
@@ -200,7 +275,12 @@ pub fn show(ui: &mut egui::Ui, settings: &mut Settings) -> Vec<Target> {
                     widget,
                     original: settings.home_slots().to_vec(),
                     layout: settings.home_layout,
-                    grab: at - r.min,
+                    grab: ui
+                        .ctx()
+                        .layer_transform_from_global(ui.layer_id())
+                        .unwrap_or_default()
+                        .mul_pos(ui.input(|i| i.pointer.press_origin()).unwrap_or(at))
+                        - r.min,
                     size: r.size(),
                     over: i,
                 });
@@ -219,7 +299,7 @@ pub fn show(ui: &mut egui::Ui, settings: &mut Settings) -> Vec<Target> {
                 0
             };
             if delta != 0 {
-                let to = (i as i32 + delta).clamp(0, 5) as usize;
+                let to = (i as i32 + delta).clamp(0, (order.len() - 1) as i32) as usize;
                 let mut order = settings.home_slots().to_vec();
                 order.swap(i, to);
                 settings.set_home_slots(order);
@@ -308,7 +388,12 @@ mod tests {
     }
     #[test]
     fn sideways_and_vertical_moves_are_live_and_escape_restores_the_preset() {
-        for layout in [HomeLayout::Wide, HomeLayout::Split] {
+        for layout in [
+            HomeLayout::Wide,
+            HomeLayout::Split,
+            HomeLayout::Grid,
+            HomeLayout::Stack,
+        ] {
             let ctx = egui::Context::default();
             let mut s = Settings::default();
             s.home_layout = layout;
@@ -343,8 +428,8 @@ mod tests {
             assert!(is_dragging(&ctx));
             let neighbour = moving.iter().find(|r| r.widget == original[side]).unwrap();
             assert!(
-                neighbour.rect.left() > rows[0].rect.left(),
-                "Neighbour animates sideways"
+                neighbour.rect.min.distance(rows[0].rect.min) > 0.1,
+                "Neighbour has not jumped instantly to its target"
             );
             frame(
                 &ctx,
@@ -419,10 +504,15 @@ mod tests {
     }
     #[test]
     fn slots_fit_and_do_not_overlap_at_all_supported_widths() {
-        for layout in [HomeLayout::Wide, HomeLayout::Split] {
+        for layout in [
+            HomeLayout::Wide,
+            HomeLayout::Split,
+            HomeLayout::Grid,
+            HomeLayout::Stack,
+        ] {
             for width in [452., 520., 732., 912., 1372.] {
                 let r = slots(layout, width);
-                assert_eq!(r.len(), 6);
+                assert_eq!(r.len(), HomeWidget::ALL.len());
                 for (i, a) in r.iter().enumerate() {
                     assert!(a.width() > 0. && a.left() >= 0. && a.right() <= width + 0.01);
                     for b in &r[i + 1..] {
@@ -438,6 +528,6 @@ mod tests {
         s.home_layout = HomeLayout::Wide;
         assert_eq!(height(&s, 912.), 226.);
         s.home_hidden.clear();
-        assert_eq!(height(&s, 912.), 338.);
+        assert_eq!(height(&s, 912.), 562.);
     }
 }

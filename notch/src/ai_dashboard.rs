@@ -76,15 +76,9 @@ fn title(ui: &mut egui::Ui, s: &str) {
     ui.label(RichText::new(s).size(13.).strong().color(TEXT));
 }
 fn short(n: u64) -> String {
-    if n >= 1_000_000 {
-        format!("{:.1}m", n as f64 / 1e6)
-    } else if n >= 10_000 {
-        format!("{:.1}k", n as f64 / 1e3)
-    } else {
-        n.to_string()
-    }
+    crate::ai_cost::compact(n)
 }
-fn line(ui: &mut egui::Ui, label: &str, value: &str, bar: Option<f32>) {
+pub(crate) fn line(ui: &mut egui::Ui, label: &str, value: &str, bar: Option<f32>) {
     let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 25.), Sense::hover());
     let value_g = ui
         .painter()
@@ -118,7 +112,7 @@ fn line(ui: &mut egui::Ui, label: &str, value: &str, bar: Option<f32>) {
     }
     response.on_hover_text(format!("{label} · {value}"));
 }
-pub fn show(ui: &mut egui::Ui, session: &Conversation, prefs: &Preferences) -> bool {
+pub fn show(ui: &mut egui::Ui, session: &Conversation, prefs: &Preferences, scope: &str) -> bool {
     let a = &session.account;
     let mut connect = false;
     if a.ready != Some(true) {
@@ -151,7 +145,7 @@ pub fn show(ui: &mut egui::Ui, session: &Conversation, prefs: &Preferences) -> b
     if !a.limits.is_empty() {
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                title(ui, "Limits");
+                title(ui, "Account limits");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     note(
                         ui,
@@ -233,127 +227,110 @@ pub fn show(ui: &mut egui::Ui, session: &Conversation, prefs: &Preferences) -> b
         });
         ui.add_space(10.);
     }
-    ui.columns(2, |cols| {
-        card(&mut cols[0], |ui| {
-            ui.set_min_height(
-                if session.metrics.models.len() > 1 || session.usage.cost.is_some() {
-                    118.0
+    if prefs.provider == Provider::Codex && scope != "Current chat" {
+        let selected = scope == "Selected chat";
+        let chats = if selected {
+            a.selected_chat
+                .as_ref()
+                .map(std::slice::from_ref)
+                .unwrap_or(&[])
+        } else {
+            &a.chats
+        };
+        crate::ai_spending::show(ui, chats, selected);
+        if scope == "Account" {
+            ui.add_space(10.);
+            card(ui, |ui| activity(ui, session));
+        }
+    } else {
+        ui.columns(2, |cols| {
+            card(&mut cols[0], |ui| {
+                ui.set_min_height(
+                    if session.metrics.models.len() > 1 || session.usage.cost.is_some() {
+                        118.0
+                    } else {
+                        100.0
+                    },
+                );
+                ui.spacing_mut().item_spacing.y = 2.0;
+                title(ui, "Models");
+                ui.add_space(7.);
+                if !session.metrics.models.is_empty() {
+                    let mut models = session.metrics.models.clone();
+                    models.sort_by_key(|m| std::cmp::Reverse(m.tokens));
+                    let largest = models.iter().map(|m| m.tokens).max().unwrap_or(1).max(1);
+                    for m in models.iter().take(3) {
+                        line(
+                            ui,
+                            &m.model,
+                            &m.cost
+                                .map(|c| format!("${c:.2}"))
+                                .unwrap_or_else(|| short(m.tokens)),
+                            Some(m.tokens as f32 / largest as f32),
+                        );
+                    }
+                    note(ui, "Reported here · this run");
                 } else {
-                    100.0
-                },
-            );
-            ui.spacing_mut().item_spacing.y = 2.0;
-            title(ui, "Models");
-            ui.add_space(7.);
-            if !session.metrics.models.is_empty() {
-                let mut models = session.metrics.models.clone();
-                models.sort_by_key(|m| std::cmp::Reverse(m.tokens));
-                let largest = models.iter().map(|m| m.tokens).max().unwrap_or(1).max(1);
-                for m in models.iter().take(3) {
                     line(
                         ui,
-                        &m.model,
-                        &m.cost
-                            .map(|c| format!("${c:.2}"))
-                            .unwrap_or_else(|| short(m.tokens)),
-                        Some(m.tokens as f32 / largest as f32),
+                        if prefs.model().is_empty() {
+                            "Provider default"
+                        } else {
+                            prefs.model()
+                        },
+                        "—",
+                        None,
                     );
-                }
-                note(ui, "Reported here · this run");
-            } else {
-                line(
-                    ui,
-                    if prefs.model().is_empty() {
-                        "Provider default"
+                    if !session.models.is_empty() {
+                        note(ui, format!("{} models available", session.models.len()));
                     } else {
-                        prefs.model()
+                        note(ui, "Usage appears after a reply");
+                    }
+                }
+            });
+            card(&mut cols[1], |ui| {
+                ui.set_min_height(
+                    if session.metrics.models.len() > 1 || session.usage.cost.is_some() {
+                        118.0
+                    } else {
+                        100.0
                     },
-                    "—",
-                    None,
                 );
-                if !session.models.is_empty() {
-                    note(ui, format!("{} models available", session.models.len()));
-                } else {
-                    note(ui, "Usage appears after a reply");
-                }
-            }
-        });
-        card(&mut cols[1], |ui| {
-            ui.set_min_height(
-                if session.metrics.models.len() > 1 || session.usage.cost.is_some() {
-                    118.0
-                } else {
-                    100.0
-                },
-            );
-            ui.spacing_mut().item_spacing.y = 2.0;
-            title(ui, "This chat");
-            ui.add_space(7.);
-            let reported =
-                session.usage.input > 0 || session.usage.output > 0 || session.usage.cost.is_some();
-            ui.columns(2, |cols| {
-                for (col, (label, n)) in cols.iter_mut().zip([
-                    ("Input tokens", session.usage.input),
-                    ("Output tokens", session.usage.output),
-                ]) {
-                    col.label(
-                        RichText::new(if reported { short(n) } else { "—".into() })
-                            .size(21.0)
-                            .color(TEXT),
-                    );
-                    note(col, label);
-                }
-            });
-            if session.usage.cached > 0 {
-                line(ui, "Cached", &short(session.usage.cached), None);
-            }
-            if let Some(c) = session.usage.cost {
-                line(ui, "Reported value", &format!("${c:.4}"), None);
-            }
-        });
-    });
-    ui.add_space(10.);
-    card(ui, |ui| activity(ui, session));
-    if let Some(credits) = a.reset_credits {
-        ui.add_space(10.);
-        card(ui, |ui| {
-            ui.horizontal(|ui| {
-                title(ui, "Resets");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(credits.to_string()).size(13.).color(BLUE));
+                ui.spacing_mut().item_spacing.y = 2.0;
+                title(ui, "This chat");
+                ui.add_space(7.);
+                let reported = session.usage.input > 0
+                    || session.usage.output > 0
+                    || session.usage.cost.is_some();
+                ui.columns(2, |cols| {
+                    for (col, (label, n)) in cols.iter_mut().zip([
+                        ("Input tokens", session.usage.input),
+                        ("Output tokens", session.usage.output),
+                    ]) {
+                        col.label(
+                            RichText::new(if reported { short(n) } else { "—".into() })
+                                .size(21.0)
+                                .color(TEXT),
+                        );
+                        note(col, label);
+                    }
                 });
+                if session.usage.cached > 0 {
+                    line(ui, "Cached", &short(session.usage.cached), None);
+                }
+                if let Some(c) = session.usage.cost {
+                    line(ui, "Reported value", &format!("${c:.4}"), None);
+                }
             });
-            ui.add_space(5.);
-            note(
-                ui,
-                if credits == 1 {
-                    "1 available reset".into()
-                } else {
-                    format!("{credits} available resets")
-                },
-            );
-            if let Some(time) = a
-                .reset_expiry
-                .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-            {
-                note(
-                    ui,
-                    format!(
-                        "Next expires {}",
-                        time.with_timezone(&chrono::Local).format("%d %b")
-                    ),
-                );
-            }
-            ui.add_space(7.);
-            ui.hyperlink_to("Manage in ChatGPT", "https://chatgpt.com")
-                .on_hover_text("Reset credits are managed by ChatGPT. Notch doesn’t consume them.");
         });
-    } else if prefs.provider == Provider::Local {
+        ui.add_space(10.);
+        if scope == "Account" {
+            card(ui, |ui| activity(ui, session));
+        }
+    }
+    if !a.data_note.is_empty() {
         ui.add_space(8.);
-        note(
-            ui,
-            "Local server · no subscription limit is supplied by Notch",
-        );
+        note(ui, &a.data_note);
     }
     connect
 }

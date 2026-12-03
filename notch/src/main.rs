@@ -1,10 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ai;
+mod ai_account_data;
+mod ai_archive;
 mod ai_cli;
 mod ai_codex;
+mod ai_cost;
 mod ai_dashboard;
 mod ai_discovery;
 mod ai_http;
+mod ai_log_usage;
+mod ai_overview;
+mod ai_saved_view;
+mod ai_spending;
 mod ai_usage;
 mod ai_view;
 mod app_audio;
@@ -12,6 +19,7 @@ mod audio_match;
 mod clock;
 mod controls;
 mod home_board;
+#[cfg(test)]
 mod home_editor;
 mod hotkeys;
 mod image_clipboard;
@@ -22,6 +30,7 @@ mod model;
 mod monitors;
 mod motion;
 mod platform;
+mod playback;
 mod polish;
 mod popups;
 mod power;
@@ -92,9 +101,18 @@ fn main() {
         let mut days = 0;
         let mut models = 0;
         let mut desktop_engine = false;
+        let mut cost_records = 0;
+        let mut cost_available = 0;
+        let mut capabilities = 0;
         for event in rx.try_iter() {
             match event {
                 ai::Event::Account(a) => {
+                    cost_records = a.chats.len();
+                    cost_available = a
+                        .chats
+                        .iter()
+                        .filter(|c| ai_cost::chat_estimate(c).is_some())
+                        .count();
                     ready = a.ready;
                     live = a.source.starts_with("Live");
                     limits = a.limits.len();
@@ -103,10 +121,13 @@ fn main() {
                         a.engine.contains("WindowsApps") || a.engine.contains("OpenAI");
                 }
                 ai::Event::Models(m) => models = m.len(),
+                ai::Event::Capabilities(m) => {
+                    capabilities = m.iter().filter(|m| !m.efforts.is_empty()).count()
+                }
                 _ => {}
             }
         }
-        let value = serde_json::json!({"version":releases::VERSION,"passed":result.is_ok(),"ready":ready,"live_account":live,"limits_returned":limits,"daily_buckets_returned":days,"models_returned":models,"desktop_engine_found":desktop_engine,"generation_requested":false,"reset_consumed":false,"auth_tokens_read_by_notch":false,"error":result.err()});
+        let value = serde_json::json!({"cost_records":cost_records,"priced_chats":cost_available,"effort_models":capabilities,"version":releases::VERSION,"passed":result.is_ok(),"ready":ready,"live_account":live,"limits_returned":limits,"daily_buckets_returned":days,"models_returned":models,"desktop_engine_found":desktop_engine,"generation_requested":false,"reset_consumed":false,"auth_tokens_read_by_notch":false,"error":result.err()});
         let _ = std::fs::write(report_path, serde_json::to_vec_pretty(&value).unwrap());
         return;
     }

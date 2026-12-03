@@ -1,5 +1,5 @@
 use crate::ai::*;
-use crate::ai_dashboard::{card, provider_mark, show as overview};
+use crate::ai_dashboard::{card, provider_mark};
 use egui::{self, Color32, RichText, vec2};
 const MUTED: Color32 = Color32::from_rgb(170, 170, 176);
 const SURFACE: Color32 = Color32::from_rgb(19, 19, 21);
@@ -42,7 +42,14 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
                     ("Needs attention", Color32::from_rgb(207, 163, 105))
                 } else {
                     match session.account.ready {
-                        Some(true) => ("Connected", Color32::from_rgb(143, 195, 161)),
+                        Some(true) => (
+                            if session.account.data_note.is_empty() {
+                                "Connected"
+                            } else {
+                                "Connected · partial"
+                            },
+                            Color32::from_rgb(143, 195, 161),
+                        ),
                         Some(false) => ("Sign in", MUTED),
                         None => ("Not checked", MUTED),
                     }
@@ -69,6 +76,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
             (Page::Chat, "Chat"),
             (Page::Usage, "Overview"),
             (Page::Connections, "Connection"),
+            (Page::Archives, "Chats"),
         ] {
             ui.selectable_value(&mut panel.page, page, label);
         }
@@ -92,6 +100,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
         Page::Chat => chat(ui, panel, prefs, preview),
         Page::Usage => usage(ui, panel, prefs, preview),
         Page::Connections => connections(ui, panel, prefs, preview),
+        Page::Archives => crate::ai_saved_view::archives(ui, panel, prefs, preview),
     }
     let height = (ui.cursor().min.y - start + 84.0).clamp(240.0, 700.0);
     let id = egui::Id::new((
@@ -157,7 +166,20 @@ fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: 
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .add_enabled(!panel.busy(), egui::Button::new("New chat").small())
+                .add_enabled(
+                    !panel.busy() && !panel.archive_busy(),
+                    egui::Button::new("Archive").small(),
+                )
+                .clicked()
+                && !preview
+            {
+                panel.archive_current(prefs, ui.ctx().clone());
+            }
+            if ui
+                .add_enabled(
+                    !panel.busy() && !panel.archive_busy(),
+                    egui::Button::new("New chat").small(),
+                )
                 .clicked()
             {
                 panel.conversations[index].messages.clear();
@@ -168,6 +190,7 @@ fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: 
             }
         });
     });
+    crate::ai_saved_view::effort(ui, panel, prefs);
     ui.add_space(7.0);
     egui::ScrollArea::vertical()
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -240,10 +263,13 @@ fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: 
     if !panel.conversations[index].error.is_empty() {
         note(ui, &panel.conversations[index].error);
     }
+    if !panel.archive_error.is_empty() {
+        note(ui, &panel.archive_error);
+    }
     ui.add_space(9.0);
     let busy = panel.busy();
     let response = ui.add_enabled(
-        !busy,
+        !busy && !panel.archive_busy(),
         egui::TextEdit::multiline(&mut panel.conversations[index].draft)
             .desired_width(f32::INFINITY)
             .desired_rows(2)
@@ -279,7 +305,8 @@ fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: 
             } else {
                 send = ui
                     .add_enabled(
-                        !panel.conversations[index].draft.trim().is_empty(),
+                        !panel.conversations[index].draft.trim().is_empty()
+                            && !panel.archive_busy(),
                         egui::Button::new("Send"),
                     )
                     .clicked();
@@ -299,10 +326,8 @@ fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: 
         },
     );
 }
-fn usage(ui: &mut egui::Ui, panel: &mut Panel, prefs: &Preferences, _preview: bool) {
-    if overview(ui, &panel.conversations[prefs.provider.index()], prefs) {
-        panel.page = Page::Connections;
-    }
+fn usage(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
+    crate::ai_overview::show(ui, panel, prefs, preview);
 }
 fn connections(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
     let account = &panel.conversations[prefs.provider.index()].account;
@@ -354,13 +379,7 @@ fn connections(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, pr
                     .clicked()
                     && !preview
                 {
-                    panel.connection_note = match crate::ai_cli::login(prefs) {
-                        Ok(()) => {
-                            "Finish sign-in in the provider window, then check the connection."
-                                .into()
-                        }
-                        Err(e) => e,
-                    };
+                    panel.sign_in(prefs);
                 }
                 if ui
                     .add_enabled(!panel.busy(), egui::Button::new("Check connection"))

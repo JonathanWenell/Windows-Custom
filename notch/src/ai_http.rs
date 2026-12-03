@@ -98,6 +98,9 @@ pub fn chat(
     } else {
         body["options"] = json!({"num_predict":4096});
     }
+    if prefs.provider == Provider::OpenRouter && !prefs.openrouter_effort.is_empty() {
+        body["reasoning"] = json!({"effort":prefs.openrouter_effort});
+    }
     if sink.cancelled() {
         return Err("Stopped.".into());
     }

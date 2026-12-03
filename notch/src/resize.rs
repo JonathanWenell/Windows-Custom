@@ -75,7 +75,7 @@ impl Drag {
             1.0
         };
         let (min_w, max_w, min_h, max_h) = match self.target {
-            Target::Compact => (180.0_f32, 420.0_f32, 28.0_f32, 72.0_f32),
+            Target::Compact => (180.0_f32, 700.0_f32, 28.0_f32, 72.0_f32),
             Target::Panel => (480.0, 1400.0, 220.0, 700.0),
         };
         let max_w = max_w.min((screen[0] - 24.0).max(1.0));
@@ -167,7 +167,7 @@ mod tests {
             &s,
         );
         drag.update(&mut s, [-10000.0, 10000.0], [1280.0, 720.0]);
-        assert_eq!((s.compact_width, s.compact_height), (420, 72));
+        assert_eq!((s.compact_width, s.compact_height), (700, 72));
         drag.update(&mut s, [10000.0, -10000.0], [1280.0, 720.0]);
         assert_eq!((s.compact_width, s.compact_height), (180, 28));
         let mut drag = Drag::new(

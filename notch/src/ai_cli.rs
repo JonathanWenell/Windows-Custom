@@ -199,6 +199,12 @@ pub fn chat(
             if !prefs.codex_model.trim().is_empty() {
                 command.args(["--model", prefs.codex_model.trim()]);
             }
+            if !prefs.codex_effort.is_empty() {
+                command.args([
+                    "-c",
+                    &format!(r#"model_reasoning_effort="{}""#, prefs.codex_effort),
+                ]);
+            }
             command.arg("-");
         }
         Provider::Claude => {
@@ -221,6 +227,9 @@ pub fn chat(
                 "--permission-mode",
                 "default",
             ]);
+            if !prefs.claude_effort.is_empty() {
+                command.args(["--effort", &prefs.claude_effort]);
+            }
             command.env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
             if !prefs.claude_model.trim().is_empty() {
                 command.args(["--model", prefs.claude_model.trim()]);
@@ -229,9 +238,13 @@ pub fn chat(
         _ => return Err("Unknown sign-in provider.".into()),
     }
     let mut parser = Parser::default();
-    run(command, Some(&prompt), sink, |value| {
+    let result = run(command, Some(&prompt), sink, |value| {
         parser.consume(prefs.provider, &value, sink)
-    })?;
+    });
+    if let Some(error) = parser.error {
+        return Err(error);
+    }
+    result?;
     if parser.provider_error {
         return Err("The provider reported an error. Reconnect or check your usage limit.".into());
     }
@@ -245,6 +258,7 @@ pub struct Parser {
     pub replied: bool,
     pub provider_error: bool,
     partial: bool,
+    pub error: Option<String>,
 }
 impl Parser {
     pub fn consume(&mut self, provider: Provider, value: &Value, sink: &Sink) {
@@ -270,6 +284,11 @@ impl Parser {
             }
             if ["error", "turn.failed"].contains(&kind) {
                 self.provider_error = true;
+                self.error = value
+                    .pointer("/error/message")
+                    .or_else(|| value.get("message"))
+                    .and_then(Value::as_str)
+                    .map(safe_error);
             }
         } else {
             if kind == "stream_event"
@@ -351,7 +370,7 @@ pub fn account(prefs: &Preferences, _root: &Path, sink: &Sink) -> Result<(), Str
     }
     Ok(())
 }
-pub fn login(prefs: &Preferences) -> Result<(), String> {
+pub fn login(prefs: &Preferences) -> Result<std::process::Child, String> {
     let mut command = Command::new(find(prefs)?);
     match prefs.provider {
         Provider::Codex => {
@@ -366,8 +385,7 @@ pub fn login(prefs: &Preferences) -> Result<(), String> {
     command
         .creation_flags(0x00000010)
         .spawn()
-        .map_err(|_| "Couldn't open provider sign-in.")?;
-    Ok(())
+        .map_err(|_| "Couldn't open provider sign-in.".into())
 }
 
 #[cfg(test)]
@@ -395,4 +413,26 @@ mod tests {
         assert!(parser.provider_error);
         assert!(!parser.replied);
     }
+}
+
+fn safe_error(text: &str) -> String {
+    let mut redact = false;
+    text.split_whitespace()
+        .take(80)
+        .map(|w| {
+            if redact {
+                redact = false;
+                return "[redacted]".to_owned();
+            }
+            if w.eq_ignore_ascii_case("bearer") {
+                redact = true;
+                return "Bearer".into();
+            }
+            if w.contains("sk-") || w.contains("access_token") || w.contains("api_key") {
+                return "[redacted]".into();
+            }
+            w.chars().take(100).collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }

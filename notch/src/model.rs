@@ -10,15 +10,23 @@ pub enum HomeWidget {
     Quick,
     Clipboard,
     Timer,
+    Ai,
+    Files,
+    Search,
+    Battery,
 }
 impl HomeWidget {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 10] = [
         Self::Media,
         Self::Clock,
         Self::Capture,
         Self::Quick,
         Self::Clipboard,
         Self::Timer,
+        Self::Ai,
+        Self::Files,
+        Self::Search,
+        Self::Battery,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -28,6 +36,10 @@ impl HomeWidget {
             Self::Quick => "Quick actions",
             Self::Clipboard => "Recent clipboard",
             Self::Timer => "Timer",
+            Self::Ai => "AI",
+            Self::Files => "File shelf",
+            Self::Search => "Search",
+            Self::Battery => "Battery",
         }
     }
     pub fn glance(self) -> bool {
@@ -48,7 +60,7 @@ pub enum HomeLayout {
 }
 impl HomeLayout {
     pub fn spatial(self) -> bool {
-        matches!(self, Self::Wide | Self::Split)
+        true
     }
 }
 
@@ -89,6 +101,7 @@ pub struct Settings {
     pub home_layout: HomeLayout,
     pub home_wide: Vec<HomeWidget>,
     pub home_split: Vec<HomeWidget>,
+    pub home_stack: Vec<HomeWidget>,
     #[serde(default)]
     pub home_version: u8,
     pub hidden_tabs: Vec<String>,
@@ -139,11 +152,19 @@ impl Default for Settings {
             popup_charging: true,
             popup_timer: true,
             home_order: HomeWidget::ALL.to_vec(),
-            home_hidden: vec![HomeWidget::Clipboard, HomeWidget::Timer],
+            home_hidden: vec![
+                HomeWidget::Clipboard,
+                HomeWidget::Timer,
+                HomeWidget::Ai,
+                HomeWidget::Files,
+                HomeWidget::Search,
+                HomeWidget::Battery,
+            ],
             home_layout: HomeLayout::Grid,
             home_wide: HomeWidget::ALL.to_vec(),
             home_split: HomeWidget::ALL.to_vec(),
-            home_version: 2,
+            home_stack: HomeWidget::ALL.to_vec(),
+            home_version: 3,
             hidden_tabs: Vec::new(),
             monitor_id: String::new(),
             follow_cursor: false,
@@ -193,6 +214,20 @@ impl Settings {
             }
             self.home_version = 2;
         }
+        if self.home_version < 3 {
+            self.home_stack = self.home_order.clone();
+            for w in [
+                HomeWidget::Ai,
+                HomeWidget::Files,
+                HomeWidget::Search,
+                HomeWidget::Battery,
+            ] {
+                if !self.home_order.contains(&w) {
+                    self.home_hidden.push(w);
+                }
+            }
+            self.home_version = 3;
+        }
         let mut seen = Vec::new();
         self.home_order.retain(|widget| {
             if seen.contains(widget) {
@@ -214,7 +249,11 @@ impl Settings {
         });
         self.hidden_tabs.sort();
         self.hidden_tabs.dedup();
-        for slots in [&mut self.home_wide, &mut self.home_split] {
+        for slots in [
+            &mut self.home_wide,
+            &mut self.home_split,
+            &mut self.home_stack,
+        ] {
             let mut seen = Vec::new();
             slots.retain(|w| {
                 if seen.contains(w) {
@@ -236,7 +275,7 @@ impl Settings {
             self.floating = false;
             self.layout_version = 1;
         }
-        self.compact_width = self.compact_width.clamp(180, 420);
+        self.compact_width = self.compact_width.clamp(180, 700);
         self.compact_height = self.compact_height.clamp(28, 72);
         self.panel_width = self.panel_width.clamp(480, 1400);
         self.panel_height = self.panel_height.clamp(220, 700);
@@ -257,6 +296,7 @@ impl Settings {
         match self.home_layout {
             HomeLayout::Wide => &self.home_wide,
             HomeLayout::Split => &self.home_split,
+            HomeLayout::Stack => &self.home_stack,
             _ => &self.home_order,
         }
     }
@@ -264,9 +304,11 @@ impl Settings {
         match self.home_layout {
             HomeLayout::Wide => self.home_wide = slots,
             HomeLayout::Split => self.home_split = slots,
+            HomeLayout::Stack => self.home_stack = slots,
             _ => self.home_order = slots,
         }
     }
+    #[cfg(test)]
     pub fn move_widget(&mut self, widget: HomeWidget, to: usize) {
         if let Some(from) = self.home_order.iter().position(|w| *w == widget) {
             self.home_order.remove(from);
@@ -450,7 +492,7 @@ mod tests {
         s.normalize();
         assert_eq!(s.hide_delay, 0);
         assert_eq!(s.panel_width, 1300);
-        assert_eq!(s.home_wide.len(), 6);
+        assert_eq!(s.home_wide.len(), HomeWidget::ALL.len());
         assert_eq!(s.home_wide[0], HomeWidget::Clipboard);
         assert_eq!(s.home_split[0], HomeWidget::Timer);
         let restored: Settings = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
@@ -555,7 +597,7 @@ mod tests {
         s.home_hidden = vec![HomeWidget::Capture];
         s.hidden_tabs = vec!["home".into(), "settings".into(), "images".into()];
         s.normalize();
-        assert_eq!(s.home_order.len(), 6);
+        assert_eq!(s.home_order.len(), HomeWidget::ALL.len());
         assert_eq!(s.hidden_tabs, vec!["images"]);
         s.move_widget(HomeWidget::Clock, 3);
         assert_eq!(s.home_order[3], HomeWidget::Clock);

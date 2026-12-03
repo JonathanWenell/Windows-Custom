@@ -404,6 +404,37 @@ impl Player {
             .ok()
             .map(|s| s.to_string())
     }
+    pub fn dispatch(
+        &mut self,
+        source: &str,
+        action: &str,
+        position: f64,
+    ) -> Option<crate::playback::Operation> {
+        let s = self.session().ok()?;
+        if s.SourceAppUserModelId().ok()?.to_string() != source {
+            return None;
+        }
+        let op = match action {
+            "resume" => s.TryPlayAsync(),
+            "pause" => s.TryPauseAsync(),
+            "previous" => s.TrySkipPreviousAsync(),
+            "next" => s.TrySkipNextAsync(),
+            "seek" => s.TryChangePlaybackPositionAsync((position.max(0.) * 10_000_000.) as i64),
+            _ => return None,
+        }
+        .ok()?;
+        Some(Box::new(move |cancel| {
+            if cancel {
+                let _ = op.Cancel();
+                return Some(false);
+            }
+            match op.Status() {
+                Ok(s) if s.0 == 0 => None,
+                Ok(s) if s.0 == 1 => Some(op.GetResults().unwrap_or(false)),
+                _ => Some(false),
+            }
+        }))
+    }
     pub fn action(&mut self, action: &str, position: f64) -> bool {
         let result = (|| {
             let s = self.session()?;

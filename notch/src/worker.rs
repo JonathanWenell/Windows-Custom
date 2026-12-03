@@ -50,8 +50,10 @@ pub enum Event {
     Audio(String, Option<AppAudio>),
     AudioApplied(String, u64, Option<AppAudio>, Result<(), String>),
     Search(Vec<(String, PathBuf)>),
+    PlaybackApplied(u64, bool),
 }
 pub enum MediaCommand {
+    Refresh,
     Action(&'static str, f64),
     Volume(String, f32, u64),
     Mute(String, u64),
@@ -66,6 +68,7 @@ pub enum PowerCommand {
 pub struct Workers {
     pub tx: Sender<Command>,
     pub media: Sender<MediaCommand>,
+    pub playback: Sender<crate::playback::Request>,
     pub power: Sender<PowerCommand>,
     pub search: Sender<String>,
     pub rx: Receiver<Event>,
@@ -87,6 +90,7 @@ impl Workers {
         let read_only = store.read_only;
         let (tx, rx) = mpsc::channel();
         let (media_tx, media_rx) = mpsc::channel();
+        let (playback_tx, playback_rx) = mpsc::channel();
         let (power_tx, power_rx) = mpsc::channel();
         let (events, erx) = mpsc::channel();
         let (search_tx, search_rx) = mpsc::channel();
@@ -110,12 +114,31 @@ impl Workers {
         thread::spawn(move || storage_loop(store, rx, worker_events, worker_ctx));
         let worker_events = events.clone();
         let worker_ctx = ctx.clone();
+        let refresh = media_tx.clone();
+        let control_events = events.clone();
+        let control_ctx = ctx.clone();
+        thread::Builder::new()
+            .name("notch-playback".into())
+            .spawn(move || {
+                let mut player = platform::Player::new();
+                let _ = player.source_id();
+                crate::playback::run(player, playback_rx, |request, ok| {
+                    emit(
+                        &control_events,
+                        &control_ctx,
+                        Event::PlaybackApplied(request.id, ok),
+                    );
+                    let _ = refresh.send(MediaCommand::Refresh);
+                })
+            })
+            .expect("Couldn’t start playback controls");
         thread::spawn(move || media_loop(media_rx, worker_events, worker_ctx));
         thread::spawn(move || search_loop(search_rx, events, ctx));
         (
             Self {
                 tx,
                 media: media_tx,
+                playback: playback_tx,
                 power: power_tx,
                 search: search_tx,
                 rx: erx,
@@ -516,6 +539,9 @@ fn media_loop(rx: Receiver<MediaCommand>, tx: Sender<Event>, ctx: egui::Context)
                         Event::Status("The media app didn't accept that command.".into()),
                     );
                 }
+                next = Instant::now();
+            }
+            Ok(MediaCommand::Refresh) => {
                 next = Instant::now();
             }
             Ok(MediaCommand::Volume(source, value, request)) => {

@@ -120,7 +120,8 @@ fn ordinary(path: &Path, directory: bool) -> Result<(), String> {
     Ok(())
 }
 fn has_data(root: &Path) -> bool {
-    root.join("settings.json").exists()
+    root.join("AI/chats.enc").exists()
+        || root.join("settings.json").exists()
         || root.join("history.enc").exists()
         || root
             .join("Images")
@@ -143,6 +144,23 @@ fn copy_data(source: &Path, destination: &Path) -> Result<usize, String> {
                 .map_err(|_| format!("Couldn't copy {name}. Nothing was replaced."))?;
             count += 1;
         }
+    }
+    let archive = source.join("AI/chats.enc");
+    if archive.exists() {
+        ordinary(&source.join("AI"), true)?;
+        ordinary(&archive, false)?;
+        if fs::metadata(&archive)
+            .map_err(|_| "Couldn’t read chat archives.")?
+            .len()
+            > 32 * 1024 * 1024
+        {
+            return Err("Chat archive exceeds the size limit.".into());
+        }
+        fs::create_dir(destination.join("AI"))
+            .map_err(|_| "Couldn’t create the archive backup folder.")?;
+        fs::copy(&archive, destination.join("AI/chats.enc"))
+            .map_err(|_| "Couldn’t back up chat archives.")?;
+        count += 1;
     }
     let images = source.join("Images");
     fs::create_dir(destination.join("Images")).map_err(|_| "Couldn't create the images folder.")?;
@@ -239,6 +257,12 @@ pub fn validate_import(root: &Path) -> Result<(), String> {
             |_| "A saved image is missing or isn't a regular file. Nothing was replaced.",
         )?;
     }
+    let archives = root.join("AI/chats.enc");
+    if archives.exists() {
+        ordinary(&root.join("AI"), true)?;
+        ordinary(&archives, false)?;
+        crate::ai_archive::load(root)?;
+    }
     Ok(())
 }
 /// Called only before workers start, with the single-instance lock held.
@@ -332,14 +356,25 @@ mod tests {
         let root = f.store("NotchData", "private fixture text");
         fs::write(root.join("Images/1.png"), b"fixture image bytes").unwrap();
         fs::write(root.join("unrelated-secret.txt"), b"unrelated").unwrap();
+        crate::ai_archive::save(&root, &[]).unwrap();
+        fs::write(root.join("AI/reset-pending.txt"), b"not backup data").unwrap();
         let backup = backup(&root).unwrap();
-        for name in ["settings.json", "history.enc", "Images/1.png"] {
+        for name in [
+            "settings.json",
+            "history.enc",
+            "Images/1.png",
+            "AI/chats.enc",
+        ] {
             assert_eq!(
                 fs::read(root.join(name)).unwrap(),
                 fs::read(backup.join(name)).unwrap()
             );
         }
         assert!(!backup.join("unrelated-secret.txt").exists());
+        assert!(!backup.join("AI/reset-pending.txt").exists());
+        validate_import(&backup).unwrap();
+        fs::write(backup.join("AI/chats.enc"), b"corrupt archive").unwrap();
+        assert!(validate_import(&backup).is_err());
         assert_eq!(
             store::Store::open(backup).history.clipboard[0].text,
             "private fixture text"
