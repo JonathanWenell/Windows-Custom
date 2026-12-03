@@ -96,7 +96,9 @@ fn run(
     let start = Instant::now();
     let mut multiline = String::new();
     loop {
-        if sink.cancelled() || start.elapsed() > Duration::from_secs(240) {
+        if sink.cancelled()
+            || start.elapsed() > Duration::from_secs(if prompt.is_some() { 240 } else { 8 })
+        {
             let _ = child.kill();
             let _ = child.wait();
             return Err(if sink.cancelled() {
@@ -303,6 +305,15 @@ impl Parser {
             }
             if kind == "result" {
                 if value["is_error"] == true {
+                    self.error = value["result"]
+                        .as_str()
+                        .or_else(|| {
+                            value["errors"]
+                                .as_array()
+                                .and_then(|a| a.first())
+                                .and_then(Value::as_str)
+                        })
+                        .map(safe_error);
                     self.provider_error = true;
                     return;
                 }
@@ -365,8 +376,32 @@ pub fn account(prefs: &Preferences, _root: &Path, sink: &Sink) -> Result<(), Str
                 logged_in = true;
             }
         })?;
-        sink.send(Event::Account(Account {status:if logged_in {"Signed in to Claude Code"} else {"Sign in to Claude Code"}.into(),
-            ready:Some(logged_in),source:"Plan limits appear only when Claude reports them. Token counts are tracked for this chat.".into(),observed:Some(chrono::Utc::now().timestamp()),..Default::default()}));
+        let mut account =
+            crate::ai_claude::metadata(prefs, _root, sink).unwrap_or_else(|_| Account {
+                status: if logged_in {
+                    "Claude connected"
+                } else {
+                    "Sign in to Claude"
+                }
+                .into(),
+                ready: Some(logged_in),
+                observed: Some(chrono::Utc::now().timestamp()),
+                ..Default::default()
+            });
+        account.ready = Some(logged_in);
+        if !logged_in {
+            account.status = "Sign in to Claude".into();
+        }
+        let local = crate::ai_local::scan(Provider::Claude).unwrap_or_default();
+        let usage = crate::ai_local::claude_account(&local);
+        account.chats = usage.chats;
+        account.days = usage.days;
+        account.source = usage.source;
+        if let Some(id) = &prefs.scope_thread {
+            account.selected_chat = account.chats.iter().find(|c| &c.id == id).cloned();
+        }
+        account.data_note="Local Claude Code activity. Claude web/mobile usage and plan-wide percentages aren’t provided by this connection.".into();
+        sink.send(Event::Account(account));
     }
     Ok(())
 }

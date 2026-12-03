@@ -2,18 +2,22 @@
 mod ai;
 mod ai_account_data;
 mod ai_archive;
+mod ai_claude;
 mod ai_cli;
 mod ai_codex;
 mod ai_cost;
 mod ai_dashboard;
 mod ai_discovery;
 mod ai_http;
+mod ai_import;
+mod ai_local;
 mod ai_log_usage;
 mod ai_overview;
 mod ai_saved_view;
 mod ai_spending;
 mod ai_usage;
 mod ai_view;
+mod ai_workspace;
 mod app_audio;
 mod audio_match;
 mod clock;
@@ -136,6 +140,47 @@ fn main() {
             "data_root":storage::resolve(),"data_created":false,"startup_changed":false});
         let _ = std::fs::write(&report[1], serde_json::to_vec_pretty(&value).unwrap());
         return;
+    }
+    if let Some(report) = args.windows(2).find(|a| a[0] == "--ai-pc-self-test") {
+        let path = std::path::Path::new(&report[1]);
+        let root = path
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .join("claude-readonly-fixture");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink = ai::Sink {
+            tx,
+            ctx: egui::Context::default(),
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        let mut prefs = ai::Preferences::default();
+        prefs.provider = ai::Provider::Claude;
+        let result = ai_cli::account(&prefs, &root, &sink);
+        let (mut models, mut efforts, mut chats, mut priced, mut ready) = (0, 0, 0, 0, false);
+        for e in rx.try_iter() {
+            match e {
+                ai::Event::Models(m) => models = m.len(),
+                ai::Event::Capabilities(m) => {
+                    efforts = m.iter().filter(|m| !m.efforts.is_empty()).count()
+                }
+                ai::Event::Account(a) => {
+                    ready = a.ready == Some(true);
+                    chats = a.chats.len();
+                    priced = a
+                        .chats
+                        .iter()
+                        .filter(|c| ai_cost::chat_estimate(c).is_some())
+                        .count();
+                }
+                _ => {}
+            }
+        }
+        let codex = ai_local::scan(ai::Provider::Codex)
+            .map(|v| v.len())
+            .unwrap_or(0);
+        let value = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"passed":result.is_ok(),"claude_connected":ready,"claude_models":models,"effort_models":efforts,"claude_local_chats":chats,"claude_priced_chats":priced,"codex_local_chats":codex,"generation_requested":false,"credentials_read_by_notch":false,"provider_history_modified":false});
+        let _ = std::fs::write(path, serde_json::to_vec_pretty(&value).unwrap());
+        std::process::exit(if result.is_ok() { 0 } else { 1 });
     }
     let local_feed = args.windows(2).find(|a| a[0] == "--check-release-folder");
     if local_feed.is_some() || args.iter().any(|a| a == "--check-release-server") {

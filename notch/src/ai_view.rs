@@ -42,14 +42,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
                     ("Needs attention", Color32::from_rgb(207, 163, 105))
                 } else {
                     match session.account.ready {
-                        Some(true) => (
-                            if session.account.data_note.is_empty() {
-                                "Connected"
-                            } else {
-                                "Connected · partial"
-                            },
-                            Color32::from_rgb(143, 195, 161),
-                        ),
+                        Some(true) => ("Connected", Color32::from_rgb(143, 195, 161)),
                         Some(false) => ("Sign in", MUTED),
                         None => ("Not checked", MUTED),
                     }
@@ -125,78 +118,18 @@ pub fn height(ctx: &egui::Context, prefs: &Preferences, page: Page) -> f32 {
     .unwrap_or(600.0)
 }
 fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
+    crate::ai_workspace::show(ui, panel, prefs, preview, chat_contents);
+}
+fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
     let index = prefs.provider.index();
-    ui.horizontal(|ui| {
-        if !panel.conversations[index].models.is_empty() {
-            let models = panel.conversations[index].models.clone();
-            let selected = if prefs.model().is_empty() {
-                "Provider default"
-            } else {
-                prefs.model()
-            }
-            .to_owned();
-            ui.add_enabled_ui(!panel.busy(), |ui| {
-                egui::ComboBox::from_id_salt("chat-model")
-                    .selected_text(selected)
-                    .width(180.0)
-                    .show_ui(ui, |ui| {
-                        let model = match prefs.provider {
-                            Provider::Codex => &mut prefs.codex_model,
-                            Provider::Claude => &mut prefs.claude_model,
-                            Provider::OpenRouter => &mut prefs.openrouter_model,
-                            Provider::Local => &mut prefs.local_model,
-                        };
-                        if prefs.provider != Provider::Local {
-                            ui.selectable_value(model, String::new(), "Provider default");
-                        }
-                        for name in models {
-                            ui.selectable_value(model, name.clone(), name);
-                        }
-                    });
-            });
-        } else {
-            note(
-                ui,
-                if prefs.model().is_empty() {
-                    "Provider's default model"
-                } else {
-                    prefs.model()
-                },
-            );
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add_enabled(
-                    !panel.busy() && !panel.archive_busy(),
-                    egui::Button::new("Archive").small(),
-                )
-                .clicked()
-                && !preview
-            {
-                panel.archive_current(prefs, ui.ctx().clone());
-            }
-            if ui
-                .add_enabled(
-                    !panel.busy() && !panel.archive_busy(),
-                    egui::Button::new("New chat").small(),
-                )
-                .clicked()
-            {
-                panel.conversations[index].messages.clear();
-                panel.conversations[index].draft.clear();
-                panel.conversations[index].usage = Usage::default();
-                panel.conversations[index].error.clear();
-                panel.focus_draft = true;
-            }
-        });
-    });
+    crate::ai_workspace::model_picker(ui, panel, prefs);
     crate::ai_saved_view::effort(ui, panel, prefs);
     ui.add_space(7.0);
     egui::ScrollArea::vertical()
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .id_salt(("ai-messages", index))
-        .max_height(250.0)
-        .min_scrolled_height(200.0)
+        .max_height((ui.available_height() - 170.0).clamp(140.0, 280.0))
+        .min_scrolled_height(140.0)
         .auto_shrink([false, false])
         .stick_to_bottom(true)
         .show(ui, |ui| {
@@ -286,7 +219,7 @@ fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: 
     ui.add_space(6.0);
     let mut send = false;
     ui.horizontal(|ui| {
-        note(ui, "Enter to send · Shift+Enter for a new line");
+        note(ui, "Enter to send · Shift+Enter newline");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if busy {
                 if ui

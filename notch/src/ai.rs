@@ -173,6 +173,8 @@ pub struct UsageGroup {
     pub model: String,
     pub input: u64,
     pub cached: u64,
+    pub cache_write: u64,
+    pub cache_write_1h: u64,
     pub output: u64,
     pub speed: String,
     pub estimated_credits: u64,
@@ -295,7 +297,19 @@ struct Work {
     started: Instant,
     model: String,
 }
+pub enum LocalEvent {
+    Scanned(Provider, Result<Vec<crate::ai_local::LocalChat>, String>),
+    Loaded(Result<crate::ai_local::Loaded, String>),
+}
 pub struct Panel {
+    pub library: [Vec<crate::ai_local::LocalChat>; 4],
+    pub library_checked: [bool; 4],
+    pub library_error: String,
+    pub local_view: Option<Arc<crate::ai_local::Loaded>>,
+    pub sidebar_open: bool,
+    pub sidebar_pc: bool,
+    pub sidebar_query: String,
+    local_rx: Option<mpsc::Receiver<LocalEvent>>,
     archive_rx: Option<mpsc::Receiver<Result<Vec<crate::ai_archive::ArchivedChat>, String>>>,
     archive_clear: Option<usize>,
     pub login: Option<(std::process::Child, Preferences)>,
@@ -327,6 +341,14 @@ impl Panel {
         };
         Self {
             root: root.clone(),
+            library: std::array::from_fn(|_| vec![]),
+            library_checked: [false; 4],
+            library_error: String::new(),
+            local_view: None,
+            sidebar_open: true,
+            sidebar_pc: false,
+            sidebar_query: String::new(),
+            local_rx: None,
             conversations: std::array::from_fn(|_| Conversation::default()),
             page: Page::Usage,
             key_input: String::new(),
@@ -351,8 +373,61 @@ impl Panel {
             work: None,
         }
     }
+    pub fn cancel_local(&mut self) {
+        self.local_rx = None;
+    }
+    pub fn local_busy(&self) -> bool {
+        self.local_rx.is_some()
+    }
+    pub fn scan_local(&mut self, provider: Provider, ctx: egui::Context) {
+        if self.local_busy() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.local_rx = Some(rx);
+        self.library_error.clear();
+        std::thread::spawn(move || {
+            let value = crate::ai_local::scan(provider);
+            let _ = tx.send(LocalEvent::Scanned(provider, value));
+            ctx.request_repaint();
+        });
+    }
+    pub fn open_local(&mut self, chat: crate::ai_local::LocalChat, ctx: egui::Context) {
+        if self.local_busy() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.local_rx = Some(rx);
+        self.library_error.clear();
+        std::thread::spawn(move || {
+            let _ = tx.send(LocalEvent::Loaded(crate::ai_local::load(chat)));
+            ctx.request_repaint();
+        });
+    }
     pub fn busy(&self) -> bool {
         self.work.is_some()
+    }
+    pub fn import_export(&mut self, path: PathBuf, ctx: egui::Context) {
+        if self.archive_busy() || self.archive_read_only {
+            return;
+        }
+        let mut existing = self.archives.clone();
+        let root = self.root.clone();
+        let (tx, rx) = mpsc::channel();
+        self.archive_rx = Some(rx);
+        self.archive_clear = None;
+        std::thread::spawn(move || {
+            let result = crate::ai_import::read(&path).and_then(|mut incoming| {
+                incoming.append(&mut existing);
+                crate::ai_archive::save(&root, &incoming)?;
+                Ok(incoming)
+            });
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+    pub fn archive_writable(&self) -> bool {
+        !self.archive_read_only && !self.archive_busy()
     }
     pub fn archive_busy(&self) -> bool {
         self.archive_rx.is_some()
@@ -466,6 +541,9 @@ impl Panel {
         });
     }
     pub fn provider_changed(&mut self) {
+        self.local_view = None;
+        self.archive_view = None;
+        self.sidebar_query.clear();
         self.connection_note.clear();
         self.key_input.zeroize();
     }
@@ -500,6 +578,26 @@ impl Panel {
         Some(Sink { tx, ctx, cancel })
     }
     pub fn poll(&mut self, _ctx: &egui::Context) {
+        if let Some(event) = self.local_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.local_rx = None;
+            match event {
+                LocalEvent::Scanned(p, result) => {
+                    self.library_checked[p.index()] = true;
+                    match result {
+                        Ok(chats) => self.library[p.index()] = chats,
+                        Err(e) => self.library_error = e,
+                    }
+                }
+                LocalEvent::Loaded(result) => match result {
+                    Ok(chat) => {
+                        self.local_view = Some(Arc::new(chat));
+                        self.archive_view = None;
+                        self.page = Page::Chat;
+                    }
+                    Err(e) => self.library_error = e,
+                },
+            }
+        }
         if let Some(result) = self.archive_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.archive_rx = None;
             match result {
@@ -575,7 +673,25 @@ impl Panel {
                             session.usage.cost = Some(session.usage.cost.unwrap_or(0.0) + cost);
                         }
                     }
-                    Ok(Event::Account(account)) => session.account = account,
+                    Ok(Event::Account(account)) => {
+                        if work.chat && work.provider == Provider::Claude {
+                            for limit in account.limits {
+                                if let Some(old) = session
+                                    .account
+                                    .limits
+                                    .iter_mut()
+                                    .find(|l| l.label == limit.label)
+                                {
+                                    *old = limit;
+                                } else {
+                                    session.account.limits.push(limit);
+                                }
+                            }
+                            session.account.observed = account.observed;
+                        } else {
+                            session.account = account;
+                        }
+                    }
                     Ok(Event::Models(models)) => session.models = models,
                     Ok(Event::Capabilities(models)) => session.capabilities = models,
                     Ok(Event::ResetOutcome(message)) => {
@@ -746,6 +862,56 @@ pub fn read_key(root: &std::path::Path) -> Result<zeroize::Zeroizing<String>, St
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn streamed_claude_limits_preserve_the_existing_local_history() {
+        let mut p = Panel::new(PathBuf::new());
+        let mut prefs = Preferences::default();
+        prefs.provider = Provider::Claude;
+        p.conversations[1].account.chats = vec![ChatUsage {
+            id: "one".into(),
+            ..Default::default()
+        }];
+        let sink = p.start(prefs, egui::Context::default(), true).unwrap();
+        sink.send(Event::Account(Account {
+            limits: vec![Limit {
+                label: "Weekly".into(),
+                used: Some(20.0),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }));
+        sink.send(Event::Finished(Ok(())));
+        p.poll(&egui::Context::default());
+        assert_eq!(p.conversations[1].account.chats[0].id, "one");
+        assert_eq!(p.conversations[1].account.limits[0].used, Some(20.0));
+    }
+    #[test]
+    fn failed_export_import_preserves_the_archive_and_current_draft() {
+        let root = std::env::temp_dir().join(format!(
+            "notch-import-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        crate::ai_archive::save(&root, &[]).unwrap();
+        let before = std::fs::read(root.join("AI/chats.enc")).unwrap();
+        let path = root.join("bad.json");
+        std::fs::write(&path, b"not json").unwrap();
+        let mut p = Panel::new(root.clone());
+        p.conversations[0].draft = "Keep this draft".into();
+        let ctx = egui::Context::default();
+        p.import_export(path, ctx.clone());
+        let start = Instant::now();
+        while p.archive_busy() && start.elapsed() < Duration::from_secs(3) {
+            p.poll(&ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!p.archive_error.is_empty());
+        assert_eq!(p.conversations[0].draft, "Keep this draft");
+        assert_eq!(before, std::fs::read(root.join("AI/chats.enc")).unwrap());
+        drop(p);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn archiving_commits_before_clearing_and_a_damaged_vault_is_not_overwritten() {
         let root = std::env::temp_dir().join(format!(

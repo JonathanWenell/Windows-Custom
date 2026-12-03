@@ -227,7 +227,7 @@ pub fn show(ui: &mut egui::Ui, session: &Conversation, prefs: &Preferences, scop
         });
         ui.add_space(10.);
     }
-    if prefs.provider == Provider::Codex && scope != "Current chat" {
+    if matches!(prefs.provider, Provider::Codex | Provider::Claude) && scope != "Current chat" {
         let selected = scope == "Selected chat";
         let chats = if selected {
             a.selected_chat

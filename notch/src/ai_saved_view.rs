@@ -3,7 +3,7 @@ use egui::{Color32, RichText};
 pub fn effort(ui: &mut egui::Ui, panel: &Panel, prefs: &mut Preferences) {
     let session = &panel.conversations[prefs.provider.index()];
     let options: Vec<String> = match prefs.provider {
-        Provider::Codex => session
+        Provider::Codex | Provider::Claude => session
             .capabilities
             .iter()
             .find(|m| {
@@ -15,10 +15,6 @@ pub fn effort(ui: &mut egui::Ui, panel: &Panel, prefs: &mut Preferences) {
             })
             .map(|m| m.efforts.clone())
             .unwrap_or_default(),
-        Provider::Claude => ["low", "medium", "high", "xhigh", "max"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
         Provider::OpenRouter => ["none", "minimal", "low", "medium", "high", "xhigh"]
             .iter()
             .map(|s| s.to_string())
@@ -38,8 +34,8 @@ pub fn effort(ui: &mut egui::Ui, panel: &Panel, prefs: &mut Preferences) {
             return;
         }
     };
-    if prefs.provider == Provider::Codex
-        && !options.is_empty()
+    if matches!(prefs.provider, Provider::Codex | Provider::Claude)
+        && !session.capabilities.is_empty()
         && !chosen.is_empty()
         && !options.contains(chosen)
     {
@@ -156,6 +152,8 @@ pub fn archives(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, p
                 s.messages = chat.messages();
                 s.draft = chat.draft.clone();
                 s.usage = chat.usage.clone();
+                panel.archive_view = None;
+                panel.local_view = None;
                 panel.page = Page::Chat;
                 panel.focus_draft = true;
             }

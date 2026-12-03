@@ -3,6 +3,32 @@
 use crate::ai::{ChatUsage, UsageGroup};
 pub fn estimate(g: &UsageGroup) -> Option<f64> {
     let model = g.model.strip_prefix("openai/").unwrap_or(&g.model);
+    if model.starts_with("claude-") {
+        let (i, o, c) = match model {
+            "claude-opus-4-7" | "claude-opus-4-8" | "claude-opus-4-6" | "claude-opus-4-5"
+            | "claude-opus-5" => (5., 25., 0.5),
+            "claude-sonnet-5" => (2., 10., 0.2),
+            "claude-sonnet-5-5" => (2., 10., 0.1),
+            "claude-opus-5-5" => (4., 20., 0.2),
+            "claude-sonnet-4-6" => (3., 15., 0.3),
+            "claude-haiku-4-5" => (1., 5., 0.1),
+            _ => return None,
+        };
+        if !matches!(g.speed.as_str(), "" | "standard")
+            || g.cache_write_1h > g.cache_write
+            || g.cached.saturating_add(g.cache_write) > g.input
+        {
+            return None;
+        }
+        return Some(
+            ((g.input - g.cached - g.cache_write) as f64 * i
+                + g.cached as f64 * c
+                + (g.cache_write - g.cache_write_1h) as f64 * i * 1.25
+                + g.cache_write_1h as f64 * i * 2.0
+                + g.output as f64 * o)
+                / 1e6,
+        );
+    }
     let (i, o, c) = match model {
         "gpt-6.2-astra" => (8., 40., 0.4),
         "gpt-6.2-sol" | "gpt-6.1-sol" => (2., 10., 0.1),
@@ -63,6 +89,21 @@ pub fn compact(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn claude_cache_reads_and_both_write_ttls_are_priced_separately() {
+        let mut g = UsageGroup {
+            model: "claude-opus-4-8".into(),
+            input: 1_000_000,
+            cached: 400_000,
+            cache_write: 100_000,
+            cache_write_1h: 20_000,
+            output: 100_000,
+            ..Default::default()
+        };
+        assert!((estimate(&g).unwrap() - 5.9).abs() < 1e-8);
+        g.speed = "unknown".into();
+        assert_eq!(estimate(&g), None);
+    }
     #[test]
     fn cached_tokens_are_subtracted_from_uncached_input_and_unknown_models_are_not_priced() {
         let mut g = UsageGroup {

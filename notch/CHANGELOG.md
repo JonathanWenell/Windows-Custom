@@ -1,3 +1,13 @@
+0.32.0 · Chats within reach
+
+- A quieter chat workspace with a searchable chat sidebar on the right, separate Notch/This PC sources, a full-width conversation option, and draft-safe New chat.
+- Claude now discovers the installed engine’s models and model-specific effort options. A custom model ID remains available for supported providers.
+- Claude Overview includes local Code activity and known API-equivalent estimates, including cache reads and writes. Duplicate/replayed usage records are counted once. Plan-wide web/desktop/mobile quota remains on Claude’s own Usage page.
+- Browse local Claude Code and Codex conversations, read their text, and continue a separate copy in Notch. Original provider history stays untouched.
+- Import standard Claude or ChatGPT conversations JSON exports for regular web/desktop Chat history. Imports are encrypted locally, bounded and text-only; importing never sends a message or reconstructs missing billing/usage data.
+- ChatGPT’s Connected label now describes sign-in clearly. Missing usage fields remain explained in Overview and coverage counts instead of a partial connection label.
+- Settings > Island adds Snug, Standard and Roomy presets, height steps, adjustable title space and direct drag resizing.
+
 0.31.1 · Small details, less space
 
 - Home players show time remaining. Full player cards also show elapsed time; smaller spaces keep the remaining time beside the artist. Live streams with no reported duration do not show invented times.

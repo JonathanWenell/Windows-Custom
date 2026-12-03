@@ -113,6 +113,7 @@ pub struct Settings {
     #[serde(default)]
     pub layout_version: u8,
     pub compact_width: u32,
+    pub compact_title_width: u32,
     pub compact_height: u32,
     pub panel_width: u32,
     pub panel_height: u32,
@@ -173,6 +174,7 @@ impl Default for Settings {
             shortcuts: crate::hotkeys::Shortcuts::default(),
             layout_version: 1,
             compact_width: 252,
+            compact_title_width: 64,
             compact_height: 38,
             panel_width: 548,
             panel_height: 390,
@@ -276,6 +278,7 @@ impl Settings {
             self.layout_version = 1;
         }
         self.compact_width = self.compact_width.clamp(180, 700);
+        self.compact_title_width = self.compact_title_width.clamp(24, 160);
         self.compact_height = self.compact_height.clamp(28, 72);
         self.panel_width = self.panel_width.clamp(480, 1400);
         self.panel_height = self.panel_height.clamp(220, 700);
@@ -641,11 +644,13 @@ mod tests {
     fn invalid_saved_sizes_are_constrained_to_usable_ranges() {
         let mut settings = Settings::default();
         settings.compact_width = 0;
+        settings.compact_title_width = 0;
         settings.compact_height = u32::MAX;
         settings.panel_width = u32::MAX;
         settings.panel_height = 0;
         settings.normalize();
         assert_eq!(settings.compact_width, 180);
+        assert_eq!(settings.compact_title_width, 24);
         assert_eq!(settings.compact_height, 72);
         assert_eq!(settings.panel_width, 1400);
         assert_eq!(settings.panel_height, 220);

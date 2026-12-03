@@ -610,6 +610,63 @@ impl Notch {
                         app.ai.archive_view = Some(7);
                     }
                 }
+                if app.settings.ai.provider == crate::ai::Provider::Claude {
+                    session.capabilities = crate::ai_claude::models(
+                        &serde_json::json!({"models":[{"value":"default","supportedEffortLevels":["low","medium","high","max"]},{"value":"opus","supportedEffortLevels":["low","medium","high","xhigh","max"]},{"value":"sonnet","supportedEffortLevels":["low","medium","high"]},{"value":"haiku"}]}),
+                    );
+                    session.models = session.capabilities.iter().map(|m| m.id.clone()).collect();
+                    if view.contains("usage") {
+                        session.account.days = (0..35)
+                            .map(|i| crate::ai::Daily {
+                                date: (chrono::Local::now().date_naive() - chrono::Days::new(i))
+                                    .format("%Y-%m-%d")
+                                    .to_string(),
+                                tokens: if i % 3 == 0 { 0 } else { (i + 1) * 1300 },
+                            })
+                            .collect();
+                        session.account.chats = vec![crate::ai::ChatUsage {
+                            id: "claude-one".into(),
+                            title: "Local research".into(),
+                            project: "Notes".into(),
+                            groups: vec![crate::ai::UsageGroup {
+                                model: "claude-opus-4-8".into(),
+                                input: 1_200_000,
+                                cached: 800_000,
+                                cache_write: 100_000,
+                                output: 40_000,
+                                ..Default::default()
+                            }],
+                            ..Default::default()
+                        }];
+                    }
+                }
+                if view.contains("chat") {
+                    app.ai.archives = vec![crate::ai_archive::ArchivedChat {
+                        id: 7,
+                        provider: app.settings.ai.provider,
+                        title: "A quieter workspace".into(),
+                        model: String::new(),
+                        effort: "high".into(),
+                        created: chrono::Utc::now().timestamp(),
+                        messages: vec![],
+                        draft: String::new(),
+                        usage: Default::default(),
+                    }];
+                    let provider = app.settings.ai.provider;
+                    app.ai.library[provider.index()] = vec![
+                        crate::ai_local::preview_chat(provider, "pc-one", "Design notes"),
+                        crate::ai_local::preview_chat(provider, "pc-two", "A project on this PC"),
+                    ];
+                    if view.contains("pc") {
+                        app.ai.sidebar_pc = true;
+                    }
+                    if view.contains("reader") {
+                        app.ai.local_view=Some(std::sync::Arc::new(crate::ai_local::Loaded{chat:app.ai.library[provider.index()][0].clone(),messages:session.messages.clone(),note:"Read from this PC. Continuing creates a separate Notch conversation.".into()}));
+                    }
+                    if view.contains("no-sidebar") {
+                        app.ai.sidebar_open = false;
+                    }
+                }
                 if view.contains("missing") {
                     session.error =
                         "Couldn’t find the Codex engine. Install the CLI or browse to codex.exe."
@@ -1664,7 +1721,11 @@ impl Notch {
             )
             .size()
             .x
-            .min(if main_is_clock { 120.0 } else { 64.0 });
+            .min(if main_is_clock {
+                120.0
+            } else {
+                self.settings.compact_title_width as f32
+            });
         let clock = clock.map_or(0.0, |time| {
             painter.layout_no_wrap(time, heading(10.5), WHITE).size().x + 11.0
         });
@@ -4239,6 +4300,7 @@ impl Notch {
                             let defaults = Settings::default();
                             self.settings.compact_width = defaults.compact_width;
                             self.settings.compact_height = defaults.compact_height;
+                            self.settings.compact_title_width=defaults.compact_title_width;
                             self.settings.panel_width = defaults.panel_width;
                             self.settings.panel_height = defaults.panel_height;
                             self.settings.auto_panel_height = true;
@@ -4255,6 +4317,18 @@ impl Notch {
                 SettingsSection::Home => self.home_settings_ui(ui),
                 SettingsSection::Clock => {
                     ui.label(RichText::new("Small island").font(heading(12.0)));
+                    ui.horizontal_wrapped(|ui|{
+                        for (label,width,height,title) in [("Snug",180,34,32),("Standard",252,38,64),("Roomy",320,46,96)] {if small_button(ui,label,true){self.settings.compact_width=width;self.settings.compact_height=height;self.settings.compact_title_width=title;}}
+                        if small_button(ui,"Drag to resize…",true){self.begin_resize_edit(ResizeTarget::Compact,ui.ctx());}
+                    });
+                    ui.horizontal(|ui|{ui.label(RichText::new("Height").size(12.0).color(MUTED));
+                        if small_button(ui,"−",self.settings.compact_height>28){self.settings.compact_height-=2;}
+                        ui.label(format!("{} px",self.settings.compact_height));
+                        if small_button(ui,"+",self.settings.compact_height<72){self.settings.compact_height+=2;}
+                    });
+                    ui.horizontal(|ui|{ui.label(RichText::new("Title space").size(12.0).color(MUTED));ui.add(egui::Slider::new(&mut self.settings.compact_title_width,24..=160).suffix(" px"));});
+                    ui.label(RichText::new("Shorter title space makes room for controls. Width still fits enabled clock and battery.").size(12.0).color(MUTED));
+                    ui.add_space(8.0);
                     switch_row(ui, "Track title", None, &mut self.settings.compact_title);
                     switch_row(
                         ui,

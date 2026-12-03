@@ -90,6 +90,7 @@ pub fn usage(v: &Value, chat: &mut ChatUsage) -> bool {
                 output,
                 speed: g["speed"].as_str().unwrap_or("").into(),
                 estimated_credits: g["estimatedUsageCreditsMicros"].as_u64().unwrap_or(0),
+                ..Default::default()
             })
         })
         .collect();

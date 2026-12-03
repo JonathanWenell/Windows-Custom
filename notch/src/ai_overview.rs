@@ -6,7 +6,11 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
         if ui
             .selectable_label(
                 !panel.overview_notch && prefs.scope_thread.is_none(),
-                "Account",
+                if prefs.provider == Provider::Claude {
+                    "On this PC"
+                } else {
+                    "Account"
+                },
             )
             .clicked()
         {
@@ -24,8 +28,8 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
             panel.overview_notch = true;
             panel.overview_archive = None;
         }
-        if prefs.provider == Provider::Codex {
-            let a = &panel.conversations[0].account;
+        if matches!(prefs.provider, Provider::Codex | Provider::Claude) {
+            let a = &panel.conversations[prefs.provider.index()].account;
             let label = prefs
                 .scope_thread
                 .as_ref()
@@ -57,6 +61,17 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
                 });
         }
     });
+    if prefs.provider == Provider::Claude {
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("Local history is separate from your plan quota.")
+                    .small()
+                    .weak(),
+            );
+            ui.hyperlink_to("Open account usage", "https://claude.ai/settings/usage");
+        });
+    }
     ui.add_space(9.);
     if refresh && !preview {
         panel.refresh(prefs, ui.ctx().clone());
