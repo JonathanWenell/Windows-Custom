@@ -1,12 +1,12 @@
-Windows Custom · Notch 0.33.0 for Windows 10/11 x64.
+Windows Custom · Notch 0.34.0 for Windows 10/11 x64.
 
-- Home players have a larger, clearer seek control with immediate drag feedback, hover-time previews and keyboard seeking. A drag sends one final request on release instead of a request every frame. Rejected seeks restore the real position; changing tracks cancels an unfinished drag.
-- Progress moves between provider updates using the timeline's timestamp. The elapsed and remaining labels follow scrubbing immediately, without growing the notch.
-- Short tracks can show amplitude bars. For streaming apps, these are measured from that app's local audio session as it plays; unheard sections stay dim and unknown. This cannot predict future audio or show a full Spotify waveform before listening.
-- Right-click the timeline and choose Load full waveform from audio file to reveal a local track's complete amplitude timeline, including silent intros. WAV, MP3, FLAC, M4A and Ogg are supported when their duration is reported. The file must match the current track's duration.
-- Waveform work is limited to known tracks no longer than 8 minutes. Longer videos and unknown-duration streams keep the normal seek bar and skip analysis. Local analysis also checks the file duration before creating a decoder, caps file size at 256 MB, stops after 15 seconds and cancels when the track changes.
-- Metering and file analysis stay off the UI and playback-control threads. Only amplitude bins are retained in memory; no audio recording, upload, download or waveform history is saved.
+- The AI conversation is integrated into the notch surface. The rounded inner chat container, message copy buttons, repeated sender labels, Conversations heading and persistent helper footers are removed. Text remains selectable for copying.
+- The transcript fills the available pane instead of being capped inside nested scroll areas. The default 640-point window exposes 18–19 lines of chat text in the checked wide/narrow layouts; resizing reflows the reading area. No visible scrollbars are added.
+- A compact composer stays at the bottom, grows for short drafts and scrolls inside a bounded area for long drafts. Enter sends, Shift+Enter adds a line. Reader position is preserved when incoming text arrives after scrolling up.
+- Model and effort sit together on one toolbar. Custom model entry is inside the model picker; archive and saved-chat actions move into a small menu. Connection status details appear on hover or on the Connection page.
+- The right-hand chat list has denser rows and a quiet divider instead of a separate card. Narrow notches show the chat list on demand without squeezing the transcript. PC and saved conversations share the same reading surface.
+- Navigation, Overview cards and Connection spacing are more consistent. AI opens on Chat; account data, provider sign-in and existing conversations are preserved.
 
 Use Setup.exe, or extract Portable.zip and open the top-level Notch.exe. Quit an older running copy from the tray before switching copies. Local data is preserved. This remains an early unsigned release with manual updates.
 
-Validation: 176 passing tests, 16 native scenes/checks including pointer scrubbing and 12 resize gestures. Audio decoding uses synthetic PCM fixtures, including a 30-second silent intro. No real playback, volume, clipboard, power, sign-in or paid AI actions were performed; installer execution and a normal desktop launch were not tested.
+Validation: 181 passing tests and 23 native UI/check scenes, including long replies/drafts, PC/saved readers, narrow chat browsing, shorter manually sized windows, all four providers, 125%/200% display scales and 12 resize gestures. No real cloud generation, sign-in, reset redemption, clipboard/audio/power changes or installer execution was performed. Native screenshots use fixture data.

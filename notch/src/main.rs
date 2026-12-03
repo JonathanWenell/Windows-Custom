@@ -2,6 +2,7 @@
 mod ai;
 mod ai_account_data;
 mod ai_archive;
+mod ai_chat_ui;
 mod ai_claude;
 mod ai_cli;
 mod ai_codex;

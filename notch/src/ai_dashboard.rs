@@ -8,8 +8,8 @@ const BLUE: Color32 = Color32::from_rgb(133, 151, 220);
 pub fn card<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()
         .fill(SURFACE)
-        .corner_radius(16)
-        .inner_margin(14)
+        .corner_radius(12)
+        .inner_margin(12)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             body(ui)

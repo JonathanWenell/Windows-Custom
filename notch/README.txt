@@ -1,4 +1,4 @@
-WINDOWS CUSTOM · NOTCH 0.33.0 — Rust desktop companion for Windows
+WINDOWS CUSTOM · NOTCH 0.34.0 — Rust desktop companion for Windows
 
 RUN
 Double-click Run.cmd. It opens the current build, refreshes the stable Notch.exe
@@ -9,6 +9,11 @@ You can also use the per-user Windows installer and its Start menu shortcut.
 No .NET runtime, browser, web server or account is required to run Notch.
 
 WHAT'S NEW
+0.34 integrates AI conversations into the notch with a full-height transcript,
+compact pinned composer, denser sidebar and quieter controls. Copy message text
+by selecting it; copy buttons and repeated helper labels are removed. PC and saved
+chats share the same reading layout. Narrow notches open the chat list on demand.
+
 0.33 adds instant seek previews and amplitude timelines for tracks up to 8 minutes.
 Streaming waveforms build as the local app plays. Right-click the timeline to load
 a matching local audio file for the full waveform, including silent intros. Longer

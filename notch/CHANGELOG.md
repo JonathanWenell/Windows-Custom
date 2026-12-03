@@ -1,3 +1,12 @@
+0.34.0 · Room to read
+
+- The AI conversation is integrated into the notch surface. The rounded inner chat container, message copy buttons, repeated sender labels, Conversations heading and persistent helper footers are removed. Text remains selectable for copying.
+- The transcript fills the available pane instead of being capped inside nested scroll areas. The default 640-point window exposes 18–19 lines of chat text in the checked wide/narrow layouts; resizing reflows the reading area. No visible scrollbars are added.
+- A compact composer stays at the bottom, grows for short drafts and scrolls inside a bounded area for long drafts. Enter sends, Shift+Enter adds a line. Reader position is preserved when incoming text arrives after scrolling up.
+- Model and effort sit together on one toolbar. Custom model entry is inside the model picker; archive and saved-chat actions move into a small menu. Connection status details appear on hover or on the Connection page.
+- The right-hand chat list has denser rows and a quiet divider instead of a separate card. Narrow notches show the chat list on demand without squeezing the transcript. PC and saved conversations share the same reading surface.
+- Navigation, Overview cards and Connection spacing are more consistent. AI opens on Chat; account data, provider sign-in and existing conversations are preserved.
+
 0.33.0 · A clearer timeline
 
 - Home players have a larger, clearer seek control with immediate drag feedback, hover-time previews and keyboard seeking. A drag sends one final request on release instead of a request every frame. Rejected seeks restore the real position; changing tracks cancels an unfinished drag.

@@ -1,0 +1,482 @@
+//! Shared, bounded reading surface. Only the transcript scrolls; controls keep
+//! their place when text grows or the notch is resized.
+use egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, pos2, vec2};
+const TEXT: Color32 = Color32::from_rgb(233, 233, 236);
+const MUTED: Color32 = Color32::from_rgb(150, 150, 158);
+pub const DOCK_AT: f32 = 640.;
+pub const TEXT_SIZE: f32 = 14.;
+#[derive(Clone, Copy)]
+pub struct Split {
+    pub main: Rect,
+    pub sidebar: Option<Rect>,
+}
+pub fn split(rect: Rect, sidebar: bool) -> Split {
+    let side = if sidebar && rect.width() >= DOCK_AT {
+        Some(220_f32.min(rect.width() * 0.26))
+    } else {
+        None
+    };
+    Split {
+        main: Rect::from_min_max(
+            rect.min,
+            pos2(rect.right() - side.map_or(0., |w| w + 20.), rect.bottom()),
+        ),
+        sidebar: side.map(|w| Rect::from_min_max(pos2(rect.right() - w, rect.top()), rect.max)),
+    }
+}
+pub fn child(ui: &mut egui::Ui, rect: Rect, id: impl std::hash::Hash) -> egui::Ui {
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    child
+}
+pub fn rule(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.), Sense::hover());
+    ui.painter().rect_filled(r, 0, Color32::from_gray(29));
+}
+#[derive(Clone, Copy)]
+pub enum Icon {
+    Plus,
+    Chats,
+    More,
+    Send,
+    Stop,
+    Back,
+}
+pub fn icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    enabled: bool,
+    selected: bool,
+    hint: &str,
+) -> egui::Response {
+    let (r, response) = ui.allocate_exact_size(
+        vec2(28., 28.),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let color = if enabled {
+        TEXT
+    } else {
+        Color32::from_gray(78)
+    };
+    if selected || (enabled && response.hovered()) {
+        ui.painter().rect_filled(
+            r,
+            7,
+            Color32::from_gray(if response.is_pointer_button_down_on() {
+                43
+            } else {
+                27
+            }),
+        );
+    }
+    let c = r.center();
+    let stroke = Stroke::new(1.4_f32, color);
+    match icon {
+        Icon::Plus => {
+            ui.painter()
+                .line_segment([c - vec2(5., 0.), c + vec2(5., 0.)], stroke);
+            ui.painter()
+                .line_segment([c - vec2(0., 5.), c + vec2(0., 5.)], stroke);
+        }
+        Icon::Chats => {
+            let a = Rect::from_center_size(c, vec2(15., 12.));
+            ui.painter()
+                .rect_stroke(a, 2, stroke, egui::StrokeKind::Inside);
+            ui.painter().line_segment(
+                [
+                    pos2(c.x + 2., a.top() + 1.),
+                    pos2(c.x + 2., a.bottom() - 1.),
+                ],
+                stroke,
+            );
+        }
+        Icon::More => {
+            for dx in [-4., 0., 4.] {
+                ui.painter().circle_filled(c + vec2(dx, 0.), 1.2, color);
+            }
+        }
+        Icon::Send => {
+            ui.painter()
+                .line_segment([c + vec2(0., 6.), c - vec2(0., 5.)], stroke);
+            ui.painter()
+                .line_segment([c + vec2(-4., -1.), c - vec2(0., 5.)], stroke);
+            ui.painter()
+                .line_segment([c + vec2(4., -1.), c - vec2(0., 5.)], stroke);
+        }
+        Icon::Stop => {
+            ui.painter()
+                .rect_filled(Rect::from_center_size(c, vec2(9., 9.)), 2, color);
+        }
+        Icon::Back => {
+            ui.painter()
+                .line_segment([c + vec2(5., 0.), c - vec2(5., 0.)], stroke);
+            ui.painter()
+                .line_segment([c + vec2(-1., -4.), c - vec2(5., 0.)], stroke);
+            ui.painter()
+                .line_segment([c + vec2(-1., 4.), c - vec2(5., 0.)], stroke);
+        }
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, hint));
+    crate::polish::focus(ui, &response, 7.);
+    response.on_hover_text(hint)
+}
+pub fn message(ui: &mut egui::Ui, user: bool, content: &str) {
+    if content.is_empty() {
+        return;
+    }
+    if user {
+        let width = (ui.available_width() * 0.88).max(1.);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            egui::Frame::new()
+                .fill(Color32::from_gray(24))
+                .corner_radius(10)
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_max_width((width - 20.).max(1.));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(content)
+                                .size(TEXT_SIZE)
+                                .color(TEXT)
+                                .line_height(Some(20.)),
+                        )
+                        .wrap()
+                        .selectable(true),
+                    );
+                });
+        });
+    } else {
+        ui.add(
+            egui::Label::new(
+                RichText::new(content)
+                    .size(TEXT_SIZE)
+                    .color(TEXT)
+                    .line_height(Some(21.)),
+            )
+            .wrap()
+            .selectable(true),
+        );
+    }
+    ui.add_space(12.);
+}
+pub fn transcript<'a>(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    id: impl std::hash::Hash,
+    messages: impl IntoIterator<Item = (&'a str, &'a str)>,
+    stick: bool,
+) -> Rect {
+    let mut pane = child(ui, rect, "transcript-pane");
+    let result = egui::ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(rect.height().max(0.))
+        .min_scrolled_height(0.)
+        .auto_shrink([false, false])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .stick_to_bottom(stick)
+        .show(&mut pane, |ui| {
+            ui.set_width(rect.width());
+            for (role, text) in messages {
+                message(ui, role == "user", text);
+            }
+        });
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new("ai-scroll-offset"), result.state.offset.y));
+    result.inner_rect
+}
+pub fn empty(ui: &mut egui::Ui, rect: Rect, provider: &str) {
+    let c = pos2(rect.center().x, rect.top() + rect.height() * 0.42);
+    ui.painter().text(
+        c,
+        Align2::CENTER_CENTER,
+        "What’s on your mind?",
+        FontId::proportional(22.),
+        TEXT,
+    );
+    ui.painter().text(
+        c + vec2(0., 29.),
+        Align2::CENTER_CENTER,
+        format!("Message {provider}"),
+        FontId::proportional(13.),
+        MUTED,
+    );
+}
+pub fn composer_height(draft: &str, width: f32) -> f32 {
+    let columns = ((width - 70.) / 7.).max(12.) as usize;
+    let rows = draft
+        .lines()
+        .map(|line| line.chars().count().max(1).div_ceil(columns))
+        .sum::<usize>()
+        .max(1)
+        .min(4);
+    (rows as f32 * 20. + 20.).max(48.)
+}
+pub fn reading_rect(rect: Rect, composer: f32, alert: bool) -> Rect {
+    Rect::from_min_max(
+        rect.min,
+        pos2(
+            rect.right(),
+            (rect.bottom() - composer - 10. - if alert { 24. } else { 0. }).max(rect.top()),
+        ),
+    )
+}
+pub fn metrics(ctx: &egui::Context) -> serde_json::Value {
+    let get = |key| ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(key)));
+    let pane = get("ai-pane-rect");
+    let transcript = get("ai-transcript-rect");
+    let composer = get("ai-composer-rect");
+    serde_json::json!({"pane_height":pane.map(|r|r.height()),"transcript_height":transcript.map(|r|r.height()),"transcript_width":transcript.map(|r|r.width()),"visible_text_lines":transcript.map(|r|(r.height()/21.).floor()),"composer_height":composer.map(|r|r.height()),"transcript_inside":pane.zip(transcript).map(|(p,r)|p.expand(1.).contains_rect(r)),"composer_inside":pane.zip(composer).map(|(p,r)|p.expand(1.).contains_rect(r)),"transcript_above_composer":transcript.zip(composer).map(|(t,c)|t.bottom()<=c.top()),"message_text_points":TEXT_SIZE})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn narrow_chats_keep_all_their_width_and_wide_chats_get_a_bounded_sidebar() {
+        for width in [340., 452., 520., 639., 640., 872., 1372.] {
+            let r = Rect::from_min_size(pos2(14., 100.), vec2(width, 500.));
+            let s = split(r, true);
+            assert!(r.contains_rect(s.main));
+            if width < DOCK_AT {
+                assert_eq!(s.main, r);
+                assert!(s.sidebar.is_none());
+            } else {
+                let side = s.sidebar.unwrap();
+                assert!(r.contains_rect(side));
+                assert!(s.main.width() >= 450.);
+                assert_eq!(side.bottom(), s.main.bottom());
+            }
+        }
+    }
+    #[test]
+    fn long_drafts_are_capped_and_reading_area_grows_with_the_window() {
+        assert_eq!(composer_height("", 600.), 48.);
+        assert_eq!(composer_height(&"word ".repeat(5000), 400.), 100.);
+        for height in [300., 400., 500., 600.] {
+            let r = Rect::from_min_size(pos2(0., 0.), vec2(600., height));
+            let reading = reading_rect(r, composer_height("", 600.), false);
+            assert_eq!(reading.height(), height - 58.);
+            assert!(r.contains_rect(reading));
+        }
+        assert!(
+            reading_rect(
+                Rect::from_min_size(pos2(0., 0.), vec2(600., 500.)),
+                48.,
+                false
+            )
+            .height()
+                / 21.
+                >= 20.
+        );
+    }
+    fn panel() -> crate::ai::Panel {
+        let mut p = crate::ai::Panel::new(
+            std::env::temp_dir().join(format!("notch-ui-only-fixture-{}", std::process::id())),
+        );
+        p.page = crate::ai::Page::Chat;
+        p.conversations[0].messages = vec![crate::ai::Message {
+            role: "assistant",
+            content: "A readable line of conversation. ".repeat(300),
+        }];
+        p.conversations[0].capabilities = vec![crate::ai::ModelOption {
+            id: "fixture".into(),
+            default: true,
+            efforts: vec!["low".into(), "high".into()],
+        }];
+        p
+    }
+    fn frame(
+        ctx: &egui::Context,
+        panel: &mut crate::ai::Panel,
+        prefs: &mut crate::ai::Preferences,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+        modifiers: egui::Modifiers,
+    ) -> egui::FullOutput {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), size)),
+                events,
+                modifiers,
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| crate::ai_view::show(ui, panel, prefs, true));
+            },
+        )
+    }
+    #[test]
+    fn actual_chat_uses_available_height_and_keeps_composer_inside_the_window() {
+        for width in [452., 872., 1372.] {
+            for height in [340., 480., 580.] {
+                let ctx = egui::Context::default();
+                let mut panel = panel();
+                let mut prefs = crate::ai::Preferences::default();
+                let _ = frame(
+                    &ctx,
+                    &mut panel,
+                    &mut prefs,
+                    vec2(width, height),
+                    vec![],
+                    Default::default(),
+                );
+                let metrics = metrics(&ctx);
+                assert_eq!(metrics["transcript_inside"], true, "{metrics}");
+                assert_eq!(metrics["composer_inside"], true, "{metrics}");
+                assert_eq!(metrics["transcript_above_composer"], true);
+                assert!(
+                    metrics["transcript_height"].as_f64().unwrap() > height as f64 - 180.,
+                    "{metrics}"
+                );
+                if width < DOCK_AT {
+                    assert_eq!(metrics["transcript_width"].as_f64().unwrap(), width as f64);
+                }
+            }
+        }
+    }
+    #[test]
+    fn composer_enter_shortcuts_and_long_drafts_preserve_the_reading_area_without_sending() {
+        let ctx = egui::Context::default();
+        let mut panel = panel();
+        let mut prefs = crate::ai::Preferences::default();
+        panel.focus_draft = true;
+        let size = vec2(872., 580.);
+        let _ = frame(
+            &ctx,
+            &mut panel,
+            &mut prefs,
+            size,
+            vec![],
+            Default::default(),
+        );
+        let _ = frame(
+            &ctx,
+            &mut panel,
+            &mut prefs,
+            size,
+            vec![egui::Event::Text("hello".into())],
+            Default::default(),
+        );
+        let key = |modifiers| egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let _ = frame(
+            &ctx,
+            &mut panel,
+            &mut prefs,
+            size,
+            vec![key(Default::default())],
+            Default::default(),
+        );
+        assert_eq!(panel.conversations[0].draft, "hello");
+        assert!(!panel.busy());
+        let _ = frame(
+            &ctx,
+            &mut panel,
+            &mut prefs,
+            size,
+            vec![key(egui::Modifiers::SHIFT)],
+            egui::Modifiers::SHIFT,
+        );
+        assert!(panel.conversations[0].draft.contains('\n'));
+        let _ = frame(
+            &ctx,
+            &mut panel,
+            &mut prefs,
+            size,
+            vec![egui::Event::Paste("large paragraph ".repeat(300))],
+            Default::default(),
+        );
+        let _ = frame(
+            &ctx,
+            &mut panel,
+            &mut prefs,
+            size,
+            vec![],
+            Default::default(),
+        );
+        let m = metrics(&ctx);
+        assert_eq!(m["composer_height"], 100.);
+        assert!(m["transcript_height"].as_f64().unwrap() > 350., "{m}");
+    }
+    #[test]
+    fn incoming_text_does_not_pull_a_reader_back_to_the_bottom() {
+        let ctx = egui::Context::default();
+        let mut panel = panel();
+        let mut prefs = crate::ai::Preferences::default();
+        let size = vec2(872., 580.);
+        for _ in 0..3 {
+            let _ = frame(
+                &ctx,
+                &mut panel,
+                &mut prefs,
+                size,
+                vec![],
+                Default::default(),
+            );
+        }
+        let position = ctx
+            .data(|d| d.get_temp::<Rect>(egui::Id::new("ai-transcript-rect")))
+            .unwrap()
+            .center();
+        let original = ctx
+            .data(|d| d.get_temp::<f32>(egui::Id::new("ai-scroll-offset")))
+            .unwrap();
+        assert!(original > 100.);
+        let events = vec![
+            egui::Event::PointerMoved(position),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0., 160.),
+                modifiers: Default::default(),
+            },
+        ];
+        let _ = frame(
+            &ctx,
+            &mut panel,
+            &mut prefs,
+            size,
+            events,
+            Default::default(),
+        );
+        for _ in 0..10 {
+            let _ = frame(
+                &ctx,
+                &mut panel,
+                &mut prefs,
+                size,
+                vec![],
+                Default::default(),
+            );
+        }
+        panel.conversations[0].messages[0]
+            .content
+            .push_str(&"New incoming text. ".repeat(300));
+        let _ = frame(
+            &ctx,
+            &mut panel,
+            &mut prefs,
+            size,
+            vec![],
+            Default::default(),
+        );
+        let after = ctx
+            .data(|d| d.get_temp::<f32>(egui::Id::new("ai-scroll-offset")))
+            .unwrap();
+        assert!(
+            after < original - 40.,
+            "Reader was pulled down: before={original}, after={after}"
+        );
+    }
+}

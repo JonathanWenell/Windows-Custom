@@ -1,6 +1,6 @@
 [package]
 name = "notch"
-version = "0.33.0"
+version = "0.34.0"
 edition = "2024"
 description = "A local Rust desktop notch for Windows"
 

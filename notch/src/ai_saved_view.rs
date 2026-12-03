@@ -25,14 +25,7 @@ pub fn effort(ui: &mut egui::Ui, panel: &Panel, prefs: &mut Preferences) {
         Provider::Codex => &mut prefs.codex_effort,
         Provider::Claude => &mut prefs.claude_effort,
         Provider::OpenRouter => &mut prefs.openrouter_effort,
-        _ => {
-            ui.label(
-                RichText::new("Effort is controlled by the local server")
-                    .small()
-                    .weak(),
-            );
-            return;
-        }
+        _ => return,
     };
     if matches!(prefs.provider, Provider::Codex | Provider::Claude)
         && !session.capabilities.is_empty()
@@ -41,13 +34,15 @@ pub fn effort(ui: &mut egui::Ui, panel: &Panel, prefs: &mut Preferences) {
     {
         chosen.clear();
     }
+    if options.is_empty() {
+        return;
+    }
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Effort").small().weak());
         ui.add_enabled_ui(!panel.busy() && !options.is_empty(), |ui| {
             egui::ComboBox::from_id_salt("ai-effort")
-                .width(120.)
+                .width(108.)
                 .selected_text(if chosen.is_empty() {
-                    "Model default"
+                    "Effort · default"
                 } else {
                     chosen.as_str()
                 })
@@ -56,14 +51,15 @@ pub fn effort(ui: &mut egui::Ui, panel: &Panel, prefs: &mut Preferences) {
                     for value in options {
                         ui.selectable_value(chosen, value.clone(), value);
                     }
-                });
+                })
+                .response
+                .on_hover_text("Reasoning effort for the selected model");
         });
     });
 }
-pub fn archives(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
-    if !panel.archive_error.is_empty() {
-        ui.label(RichText::new(&panel.archive_error).color(Color32::from_rgb(220, 170, 110)));
-    }
+
+pub fn reader(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
+    use crate::ai_chat_ui::{self as chat_ui, Icon};
     if let Some(id) = panel.archive_view {
         if panel.archive_cache.as_ref().is_none_or(|c| c.id != id) {
             panel.archive_cache = panel
@@ -74,94 +70,68 @@ pub fn archives(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, p
                 .map(std::sync::Arc::new);
         }
     }
-    if let Some(chat) = panel
+    let Some(chat) = panel
         .archive_cache
         .clone()
         .filter(|c| Some(c.id) == panel.archive_view)
-    {
-        if ui.button("Back to saved chats").clicked() {
-            panel.archive_view = None;
-        }
-        ui.label(RichText::new(&chat.title).size(18.).strong());
-        ui.label(
-            RichText::new(format!(
-                "{} · {}",
-                chat.provider.label(),
-                if chat.model.is_empty() {
-                    "Provider default"
-                } else {
-                    &chat.model
-                }
-            ))
-            .small()
-            .weak(),
-        );
-        egui::ScrollArea::vertical()
-            .id_salt("saved-chat-content")
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .max_height(280.)
-            .show(ui, |ui| {
-                for m in &chat.messages {
-                    ui.add_space(8.);
-                    ui.label(
-                        RichText::new(if m.role == "user" {
-                            "You"
-                        } else {
-                            chat.provider.label()
-                        })
-                        .small()
-                        .weak(),
-                    );
-                    ui.add(egui::Label::new(&m.content).wrap().selectable(true));
-                }
-                if !chat.draft.is_empty() {
-                    ui.label(RichText::new("Unsent draft").small().weak());
-                    ui.add(egui::Label::new(&chat.draft).wrap());
-                }
-            });
-        ui.horizontal_wrapped(|ui| {
-            let session = &panel.conversations[chat.provider.index()];
-            let empty = session.messages.is_empty() && session.draft.is_empty();
-            if ui
-                .add_enabled(
-                    !panel.busy() && !panel.archive_busy() && empty,
-                    egui::Button::new("Continue chat"),
-                )
-                .on_disabled_hover_text(
-                    "Archive or clear the current chat first; its draft will be kept safe.",
-                )
-                .clicked()
-            {
-                prefs.provider = chat.provider;
-                match prefs.provider {
-                    Provider::Codex => {
-                        prefs.codex_model = chat.model.clone();
-                        prefs.codex_effort = chat.effort.clone();
-                    }
-                    Provider::Claude => {
-                        prefs.claude_model = chat.model.clone();
-                        prefs.claude_effort = chat.effort.clone();
-                    }
-                    Provider::OpenRouter => {
-                        prefs.openrouter_model = chat.model.clone();
-                        prefs.openrouter_effort = chat.effort.clone();
-                    }
-                    Provider::Local => prefs.local_model = chat.model.clone(),
-                }
-                let s = &mut panel.conversations[chat.provider.index()];
-                s.messages = chat.messages();
-                s.draft = chat.draft.clone();
-                s.usage = chat.usage.clone();
+    else {
+        panel.archive_view = None;
+        return;
+    };
+    if panel.page == Page::Archives {
+        ui.horizontal(|ui| {
+            if chat_ui::icon_button(ui, Icon::Back, true, false, "Back to saved chats").clicked() {
                 panel.archive_view = None;
-                panel.local_view = None;
-                panel.page = Page::Chat;
-                panel.focus_draft = true;
             }
+            ui.add(egui::Label::new(RichText::new(&chat.title).size(14.).strong()).truncate());
+        });
+        ui.add_space(8.);
+    }
+    let rect = ui.available_rect_before_wrap();
+    let reading = egui::Rect::from_min_max(
+        rect.min,
+        egui::pos2(rect.right(), (rect.bottom() - 42.).max(rect.top())),
+    );
+    let draft = format!("Unsent draft\n{}", chat.draft);
+    let messages = chat
+        .messages
+        .iter()
+        .map(|m| (m.role.as_str(), m.content.as_str()))
+        .chain((!chat.draft.is_empty()).then_some(("user", draft.as_str())));
+    let viewport = chat_ui::transcript(
+        ui,
+        reading,
+        ("saved-chat-content", chat.id),
+        messages,
+        false,
+    );
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new("ai-transcript-rect"), viewport));
+    let mut footer = chat_ui::child(
+        ui,
+        egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 32.), rect.max),
+        "saved-chat-actions",
+    );
+    footer.horizontal(|ui| {
+        let session = &panel.conversations[chat.provider.index()];
+        let empty = session.messages.is_empty() && session.draft.is_empty();
+        if ui
+            .add_enabled(
+                !panel.busy() && !panel.archive_busy() && empty,
+                egui::Button::new("Continue chat"),
+            )
+            .on_disabled_hover_text("Save the current chat first; its draft will be kept safe.")
+            .clicked()
+        {
+            restore(panel, prefs, &chat);
+        }
+        ui.menu_button("More…", |ui| {
             if ui.button("View usage").clicked() {
                 prefs.provider = chat.provider;
                 panel.overview_notch = true;
                 panel.overview_archive = Some(chat.id);
                 panel.page = Page::Usage;
+                ui.close();
             }
             if ui
                 .add_enabled(!panel.archive_busy(), egui::Button::new("Delete archive"))
@@ -169,54 +139,71 @@ pub fn archives(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, p
                 && !preview
             {
                 panel.delete_archive(chat.id, ui.ctx().clone());
+                ui.close();
             }
         });
+    });
+}
+fn restore(panel: &mut Panel, prefs: &mut Preferences, chat: &crate::ai_archive::ArchivedChat) {
+    prefs.provider = chat.provider;
+    match prefs.provider {
+        Provider::Codex => {
+            prefs.codex_model = chat.model.clone();
+            prefs.codex_effort = chat.effort.clone();
+        }
+        Provider::Claude => {
+            prefs.claude_model = chat.model.clone();
+            prefs.claude_effort = chat.effort.clone();
+        }
+        Provider::OpenRouter => {
+            prefs.openrouter_model = chat.model.clone();
+            prefs.openrouter_effort = chat.effort.clone();
+        }
+        Provider::Local => prefs.local_model = chat.model.clone(),
+    }
+    let session = &mut panel.conversations[chat.provider.index()];
+    session.messages = chat.messages();
+    session.draft = chat.draft.clone();
+    session.usage = chat.usage.clone();
+    panel.archive_view = None;
+    panel.local_view = None;
+    panel.page = Page::Chat;
+    panel.focus_draft = true;
+}
+pub fn archives(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
+    if panel.archive_view.is_some() {
+        reader(ui, panel, prefs, preview);
         return;
     }
-    ui.label(RichText::new("Saved chats").size(17.).strong());
-    ui.label(
-        RichText::new("Encrypted on this PC · no account chats are archived automatically")
-            .small()
-            .weak(),
-    );
-    ui.add_space(8.);
+    if !panel.archive_error.is_empty() {
+        ui.label(RichText::new(&panel.archive_error).color(Color32::from_rgb(220, 170, 110)));
+    }
     if panel.archives.is_empty() {
-        ui.add_space(25.);
-        ui.label("Archive a Notch conversation to keep it here.");
+        ui.add_space(20.);
+        ui.label("Saved conversations appear here.");
+        if ui.button("Start a chat").clicked() {
+            panel.page = Page::Chat;
+        }
         return;
     }
-    let summaries: Vec<_> = panel
+    let rows: Vec<_> = panel
         .archives
         .iter()
         .map(|c| (c.id, c.title.clone(), c.provider, c.created))
         .collect();
-    for (chat_id, chat_title, chat_provider, chat_created) in summaries {
-        egui::Frame::new()
-            .fill(Color32::from_gray(18))
-            .corner_radius(12)
-            .inner_margin(12)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.add(egui::Label::new(RichText::new(&chat_title).strong()).truncate());
-                        let date = chrono::DateTime::from_timestamp(chat_created, 0)
-                            .map(|d| {
-                                d.with_timezone(&chrono::Local)
-                                    .format("%d %b %H:%M")
-                                    .to_string()
-                            })
-                            .unwrap_or_default();
-                        ui.label(
-                            RichText::new(format!("{} · {date}", chat_provider.label()))
-                                .small()
-                                .weak(),
-                        );
-                    });
-                    if ui.button("View").clicked() {
-                        panel.archive_view = Some(chat_id);
-                    }
-                });
-            });
-        ui.add_space(7.);
+    for (id, title, provider, created) in rows {
+        let date = chrono::DateTime::from_timestamp(created, 0)
+            .map(|d| {
+                d.with_timezone(&chrono::Local)
+                    .format("%d %b %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_default();
+        if crate::ai_workspace::chat_row(ui, &title, false)
+            .on_hover_text(format!("{} · {date}", provider.label()))
+            .clicked()
+        {
+            panel.archive_view = Some(id);
+        }
     }
 }

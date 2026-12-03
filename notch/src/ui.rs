@@ -465,6 +465,15 @@ impl Notch {
                 if view.contains("chat") {
                     session.messages=vec![crate::ai::Message{role:"user",content:"Help me make a little room for focused work.".into()},crate::ai::Message{role:"assistant",content:"Choose one task, clear what you don't need, and set a short timer. Keep the next step small enough to start now.\n\nWhat are you working on?".into()}];
                 }
+                if view.contains("long") {
+                    session.messages=vec![crate::ai::Message{role:"user",content:"Can you help me make this workspace easier to read?".into()},crate::ai::Message{role:"assistant",content:"Give the conversation room to breathe. The transcript should use the available window height, with the input staying at the bottom.\n\nStart with the parts you use most. Keep your model and reasoning effort close together, and put secondary actions in a small menu. You can still change them without covering the conversation.\n\nUse the full reading surface for replies. A quiet background, clear text and consistent line spacing make a longer answer easier to follow. There is no need to repeat the provider name or a copy button above every message.\n\nYour chats stay in the sidebar on a wider notch. When the window gets narrow, open the chat list when you need it and return to the conversation after choosing one.\n\nThe composer grows for a few lines, then scrolls within its own area. That keeps a pasted paragraph from pushing the conversation out of view. Select any text to copy it.\n\nResize the notch whenever you need more space; the transcript should grow with it.".into()}];
+                }
+                if view.contains("draft") {
+                    session.draft = "A long draft should stay inside the composer. ".repeat(90);
+                }
+                if view.contains("empty") {
+                    session.messages.clear();
+                }
                 if view.contains("usage") {
                     session.usage = crate::ai::Usage {
                         input: 12480,
@@ -674,6 +683,25 @@ impl Notch {
                     }
                     if view.contains("no-sidebar") {
                         app.ai.sidebar_open = false;
+                    }
+                }
+                if view.contains("drawer") {
+                    app.ai.sidebar_narrow_open = true;
+                }
+                if view.contains("saved") {
+                    if let Some(chat) = app.ai.archives.first_mut() {
+                        chat.messages = session
+                            .messages
+                            .iter()
+                            .map(|m| crate::ai_archive::SavedMessage {
+                                role: m.role.into(),
+                                content: m.content.clone(),
+                            })
+                            .collect();
+                    }
+                    app.ai.archive_view = Some(7);
+                    if view.contains("saved-page") {
+                        app.ai.page = crate::ai::Page::Archives;
                     }
                 }
                 if view.contains("missing") {
@@ -5105,7 +5133,7 @@ impl Notch {
                 let clear_inside = clear_bounds.map(|b| {
                     self.rect.contains(pos2(b[0], b[1])) && self.rect.contains(pos2(b[2], b[3]))
                 });
-                let metrics = serde_json::json!({"gallery_clear_inside":clear_inside,"version":env!("CARGO_PKG_VERSION"),"pixels_per_point":ctx.pixels_per_point(),"native_monitor_pixels_per_point":ctx.native_pixels_per_point(),"zoom_factor":ctx.zoom_factor(),"panel_width":self.settings.panel_width,"expanded_text_layer_scale":layer_scale("notch-expanded"),"compact_text_layer_scale":layer_scale("notch-compact"),"popup_text_layer_scale":layer_scale("activity-popup"),"minimum_text_points":12.0,"visible_width":self.rect.width(),"visible_height":self.rect.height(),"body_status_space":if self.status.is_empty(){0.0}else{20.0},"header_copy_feedback":ctx.data(|d|d.get_temp::<bool>(egui::Id::new("header-copy-feedback")).unwrap_or(false))});
+                let metrics = serde_json::json!({"gallery_clear_inside":clear_inside,"version":env!("CARGO_PKG_VERSION"),"pixels_per_point":ctx.pixels_per_point(),"native_monitor_pixels_per_point":ctx.native_pixels_per_point(),"zoom_factor":ctx.zoom_factor(),"panel_width":self.settings.panel_width,"expanded_text_layer_scale":layer_scale("notch-expanded"),"compact_text_layer_scale":layer_scale("notch-compact"),"popup_text_layer_scale":layer_scale("activity-popup"),"minimum_text_points":12.0,"ai_reading":crate::ai_chat_ui::metrics(ctx),"visible_width":self.rect.width(),"visible_height":self.rect.height(),"body_status_space":if self.status.is_empty(){0.0}else{20.0},"header_copy_feedback":ctx.data(|d|d.get_temp::<bool>(egui::Id::new("header-copy-feedback")).unwrap_or(false))});
                 let _ = std::fs::write(
                     directory.join("render-info.json"),
                     serde_json::to_vec_pretty(&metrics).unwrap(),
@@ -6005,11 +6033,45 @@ impl eframe::App for Notch {
                     egui::Frame::new().inner_margin(14).show(ui, |ui| {
                         ui.set_width((layout.expanded[0] - 28.0).max(1.0));
                         ui.set_min_height(expanded_height - 28.0);
+                        let content_top = ui.cursor().min.y;
                         self.topbar(ui);
                         self.last_tab = self.tab;
                         self.tab_opacity.snap(1.0);
                         ui.scope(|ui| {
                             ui.multiply_opacity(self.tab_opacity.value.clamp(0.0, 1.0));
+                            if self.tab == Tab::Ai {
+                                // The AI workspace owns its transcript scrolling. Giving it
+                                // a finite pane prevents nested scroll areas shrinking the chat.
+                                let height = (expanded_height
+                                    - 28.0
+                                    - status_space
+                                    - (ui.cursor().min.y - content_top))
+                                    .max(1.0);
+                                let rect = Rect::from_min_size(
+                                    ui.cursor().min,
+                                    vec2(ui.available_width(), height),
+                                );
+                                let mut pane = ui.new_child(
+                                    egui::UiBuilder::new().id_salt("ai-pane").max_rect(rect),
+                                );
+                                pane.set_clip_rect(rect.intersect(ui.clip_rect()));
+                                let before =
+                                    serde_json::to_string(&self.settings.ai).unwrap_or_default();
+                                crate::ai_view::show(
+                                    &mut pane,
+                                    &mut self.ai,
+                                    &mut self.settings.ai,
+                                    self.preview.is_some(),
+                                );
+                                self.settings.ai.normalize();
+                                if before
+                                    != serde_json::to_string(&self.settings.ai).unwrap_or_default()
+                                {
+                                    self.queue_settings_save();
+                                }
+                                ui.advance_cursor_after_rect(rect);
+                                return;
+                            }
                             egui::ScrollArea::vertical()
                                 .scroll_bar_visibility(
                                     egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
@@ -6033,23 +6095,7 @@ impl eframe::App for Notch {
                                     Tab::Settings => self.settings_ui(ui),
                                     Tab::Search => self.search_ui(ui),
                                     Tab::Timer => self.timer_ui(ui),
-                                    Tab::Ai => {
-                                        let before = serde_json::to_string(&self.settings.ai)
-                                            .unwrap_or_default();
-                                        crate::ai_view::show(
-                                            ui,
-                                            &mut self.ai,
-                                            &mut self.settings.ai,
-                                            self.preview.is_some(),
-                                        );
-                                        self.settings.ai.normalize();
-                                        if before
-                                            != serde_json::to_string(&self.settings.ai)
-                                                .unwrap_or_default()
-                                        {
-                                            self.queue_settings_save();
-                                        }
-                                    }
+                                    Tab::Ai => {}
                                     Tab::All => self.all_tools_ui(ui),
                                 });
                             if self.tab == Tab::Media && home_media {

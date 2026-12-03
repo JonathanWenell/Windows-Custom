@@ -1,13 +1,17 @@
 use crate::ai::*;
-use crate::ai_dashboard::{card, provider_mark};
+use crate::ai_dashboard::provider_mark;
 use egui::{self, Color32, RichText, vec2};
 const MUTED: Color32 = Color32::from_rgb(170, 170, 176);
-const SURFACE: Color32 = Color32::from_rgb(19, 19, 21);
 fn note(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.label(RichText::new(text).size(12.0).color(MUTED));
 }
 pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
-    let start = ui.cursor().min.y;
+    let bounds = ui.available_rect_before_wrap();
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(egui::Id::new("ai-pane-rect"), bounds);
+        d.remove::<egui::Rect>(egui::Id::new("ai-transcript-rect"));
+        d.remove::<egui::Rect>(egui::Id::new("ai-composer-rect"));
+    });
     if !preview
         && !panel.busy()
         && !panel.checked[prefs.provider.index()]
@@ -16,43 +20,58 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
         panel.refresh(prefs, ui.ctx().clone());
     }
     let old_provider = prefs.provider;
+    ui.spacing_mut().item_spacing = vec2(6., 6.);
     let widgets = &mut ui.visuals_mut().widgets;
-    widgets.inactive.corner_radius = egui::CornerRadius::same(8);
-    widgets.hovered.corner_radius = egui::CornerRadius::same(8);
-    widgets.active.corner_radius = egui::CornerRadius::same(8);
-    ui.add_space(6.0);
+    widgets.inactive.corner_radius = egui::CornerRadius::same(7);
+    widgets.hovered.corner_radius = egui::CornerRadius::same(7);
+    widgets.active.corner_radius = egui::CornerRadius::same(7);
+    let wide = ui.available_width() >= 640.;
     ui.horizontal(|ui| {
-        provider_mark(ui, prefs.provider, 28.0);
+        provider_mark(ui, prefs.provider, 24.);
         ui.add_enabled_ui(!panel.busy(), |ui| {
             egui::ComboBox::from_id_salt("ai-provider")
                 .selected_text(prefs.provider.label())
-                .width(150.0)
+                .width(112.)
                 .show_ui(ui, |ui| {
-                    for p in Provider::ALL {
-                        ui.selectable_value(&mut prefs.provider, p, p.label());
+                    for provider in Provider::ALL {
+                        ui.selectable_value(&mut prefs.provider, provider, provider.label());
                     }
                 });
         });
+        if wide {
+            ui.add_space(10.);
+            navigation(ui, panel);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if panel.busy() {
                 ui.spinner();
+            } else if panel.page != Page::Chat
+                && ui
+                    .add(egui::Button::new("Refresh").small().frame(false))
+                    .on_hover_text("Read account details; no model request")
+                    .clicked()
+                && !preview
+            {
+                panel.refresh(prefs, ui.ctx().clone());
             } else {
                 let session = &panel.conversations[prefs.provider.index()];
-                let (label, color) = if !session.error.is_empty() {
-                    ("Needs attention", Color32::from_rgb(207, 163, 105))
+                let ready = session.account.ready == Some(true) && session.error.is_empty();
+                let label = if ready {
+                    "Connected"
+                } else if !session.error.is_empty() {
+                    "Needs attention"
                 } else {
-                    match session.account.ready {
-                        Some(true) => ("Connected", Color32::from_rgb(143, 195, 161)),
-                        Some(false) => ("Sign in", MUTED),
-                        None => ("Not checked", MUTED),
-                    }
+                    "Connection"
                 };
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new(label).size(11.0).color(color))
-                            .frame(false),
-                    )
-                    .on_hover_text(&session.account.status)
+                let color = if ready {
+                    Color32::from_rgb(143, 195, 161)
+                } else {
+                    MUTED
+                };
+                let (rect, response) = ui.allocate_exact_size(vec2(22., 24.), egui::Sense::click());
+                ui.painter().circle_filled(rect.center(), 3., color);
+                if response
+                    .on_hover_text(format!("{label}\n{}", session.account.status))
                     .clicked()
                 {
                     panel.page = Page::Connections;
@@ -63,208 +82,194 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
     if old_provider != prefs.provider {
         panel.provider_changed();
     }
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        for (page, label) in [
-            (Page::Chat, "Chat"),
-            (Page::Usage, "Overview"),
-            (Page::Connections, "Connection"),
-            (Page::Archives, "Chats"),
-        ] {
-            ui.selectable_value(&mut panel.page, page, label);
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if panel.page != Page::Chat
-                && ui
-                    .add_enabled(
-                        !panel.busy(),
-                        egui::Button::new("Refresh").small().frame(false),
-                    )
-                    .on_hover_text("Read account details; no model request")
-                    .clicked()
-                && !preview
-            {
-                panel.refresh(prefs, ui.ctx().clone());
-            }
-        });
-    });
-    ui.add_space(12.0);
-    match panel.page {
-        Page::Chat => chat(ui, panel, prefs, preview),
-        Page::Usage => usage(ui, panel, prefs, preview),
-        Page::Connections => connections(ui, panel, prefs, preview),
-        Page::Archives => crate::ai_saved_view::archives(ui, panel, prefs, preview),
+    if !wide {
+        ui.horizontal(|ui| navigation(ui, panel));
     }
-    let height = (ui.cursor().min.y - start + 84.0).clamp(240.0, 700.0);
-    let id = egui::Id::new((
-        "ai-natural-height",
-        prefs.provider.index(),
-        panel.page as u8,
-    ));
-    let previous = ui.ctx().data(|d| d.get_temp::<f32>(id));
-    ui.ctx().data_mut(|d| d.insert_temp(id, height));
-    if previous.is_none_or(|old| (old - height).abs() > 1.0) {
-        ui.ctx().request_repaint();
+    ui.add_space(6.);
+    crate::ai_chat_ui::rule(ui);
+    ui.add_space(8.);
+    let pane = ui.available_rect_before_wrap();
+    if panel.page == Page::Chat {
+        chat(ui, panel, prefs, preview);
+    } else if panel.page == Page::Archives && panel.archive_view.is_some() {
+        crate::ai_saved_view::reader(ui, panel, prefs, preview);
+    } else {
+        egui::ScrollArea::vertical()
+            .id_salt(("ai-page", panel.page as u8, prefs.provider.index()))
+            .max_height(pane.height())
+            .min_scrolled_height(0.)
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| match panel.page {
+                Page::Usage => usage(ui, panel, prefs, preview),
+                Page::Connections => connections(ui, panel, prefs, preview),
+                Page::Archives => crate::ai_saved_view::archives(ui, panel, prefs, preview),
+                Page::Chat => {}
+            });
     }
 }
-pub fn height(ctx: &egui::Context, prefs: &Preferences, page: Page) -> f32 {
-    ctx.data(|d| {
-        d.get_temp::<f32>(egui::Id::new((
-            "ai-natural-height",
-            prefs.provider.index(),
-            page as u8,
-        )))
-    })
-    .unwrap_or(600.0)
+fn navigation(ui: &mut egui::Ui, panel: &mut Panel) {
+    for (page, label) in [
+        (Page::Chat, "Chat"),
+        (Page::Usage, "Overview"),
+        (Page::Connections, "Connection"),
+        (Page::Archives, "Saved"),
+    ] {
+        ui.selectable_value(&mut panel.page, page, label);
+    }
+}
+pub fn height(_ctx: &egui::Context, _prefs: &Preferences, _page: Page) -> f32 {
+    640.
 }
 fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
     crate::ai_workspace::show(ui, panel, prefs, preview, chat_contents);
 }
 fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
+    use crate::ai_chat_ui::{self as chat_ui, Icon};
     let index = prefs.provider.index();
-    crate::ai_workspace::model_picker(ui, panel, prefs);
-    crate::ai_saved_view::effort(ui, panel, prefs);
-    ui.add_space(7.0);
-    egui::ScrollArea::vertical()
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .id_salt(("ai-messages", index))
-        .max_height((ui.available_height() - 170.0).clamp(140.0, 280.0))
-        .min_scrolled_height(140.0)
-        .auto_shrink([false, false])
-        .stick_to_bottom(true)
-        .show(ui, |ui| {
-            if panel.conversations[index].messages.is_empty() {
-                ui.add_space(25.0);
-                provider_mark(ui, prefs.provider, 36.0);
-                ui.add_space(10.0);
-                ui.label(RichText::new("What’s on your mind?").size(21.0).strong());
-                note(
-                    ui,
-                    format!(
-                        "Ask {} a question, draft something or work through an idea.",
-                        prefs.provider.label()
-                    ),
-                );
-                ui.add_space(10.0);
-                if panel.conversations[index].account.ready != Some(true)
-                    && ui.button("Connect your account").clicked()
-                {
-                    panel.page = Page::Connections;
-                }
-                ui.add_space(23.0);
-            }
-            for (i, message) in panel.conversations[index].messages.iter().enumerate() {
-                let user = message.role == "user";
-                egui::Frame::new()
-                    .fill(if user { SURFACE } else { Color32::TRANSPARENT })
-                    .corner_radius(10)
-                    .inner_margin(10)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(if user { "You" } else { prefs.provider.label() })
-                                    .size(11.0)
-                                    .color(MUTED),
-                            );
-                            if !message.content.is_empty()
-                                && ui.push_id(i, |ui| ui.small_button("Copy")).inner.clicked()
-                                && !preview
-                            {
-                                ui.ctx().copy_text(message.content.clone());
-                            }
-                        });
-                        if message.content.is_empty() && !user {
-                            note(
-                                ui,
-                                if panel.generating() {
-                                    "Waiting for the provider…"
-                                } else {
-                                    "No reply received."
-                                },
-                            );
-                        } else {
-                            ui.add(
-                                egui::Label::new(RichText::new(&message.content).size(13.0))
-                                    .wrap()
-                                    .selectable(true),
-                            );
-                        }
-                    });
-                ui.add_space(7.0);
-            }
-        });
-    if !panel.conversations[index].error.is_empty() {
-        note(ui, &panel.conversations[index].error);
-    }
-    if !panel.archive_error.is_empty() {
-        note(ui, &panel.archive_error);
-    }
-    ui.add_space(9.0);
-    let busy = panel.busy();
-    let response = ui.add_enabled(
-        !busy && !panel.archive_busy(),
-        egui::TextEdit::multiline(&mut panel.conversations[index].draft)
-            .desired_width(f32::INFINITY)
-            .desired_rows(2)
-            .font(egui::FontId::proportional(13.0))
-            .hint_text("Message…")
-            .margin(vec2(10.0, 9.0)),
+    let rect = ui.available_rect_before_wrap();
+    let session = &panel.conversations[index];
+    let error = if !session.error.is_empty() {
+        session.error.clone()
+    } else {
+        panel.archive_error.clone()
+    };
+    let composer_height = chat_ui::composer_height(&session.draft, rect.width()).min(rect.height());
+    let transcript = chat_ui::reading_rect(rect, composer_height, !error.is_empty());
+    let viewport = chat_ui::transcript(
+        ui,
+        transcript,
+        ("ai-messages", index),
+        session
+            .messages
+            .iter()
+            .map(|m| (m.role, m.content.as_str())),
+        true,
     );
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new("ai-transcript-rect"), viewport));
+    if session.messages.is_empty() {
+        chat_ui::empty(ui, transcript, prefs.provider.label());
+    }
+    let busy = panel.busy();
+    let stopping = panel.stopping();
+    if panel.generating()
+        && session
+            .messages
+            .last()
+            .is_some_and(|m| m.role != "user" && m.content.is_empty())
+    {
+        ui.painter().text(
+            transcript.left_bottom() - vec2(0., 12.),
+            egui::Align2::LEFT_BOTTOM,
+            "Responding…",
+            egui::FontId::proportional(13.),
+            MUTED,
+        );
+    }
+    if !error.is_empty() {
+        let error_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left(), transcript.bottom() + 4.),
+            vec2(rect.width(), 20.),
+        );
+        ui.put(
+            error_rect,
+            egui::Label::new(
+                RichText::new(&error)
+                    .size(12.)
+                    .color(Color32::from_rgb(211, 166, 111)),
+            )
+            .truncate(),
+        )
+        .on_hover_text(&error);
+    }
+    let composer = egui::Rect::from_min_max(
+        egui::pos2(rect.left(), rect.bottom() - composer_height),
+        rect.max,
+    );
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new("ai-composer-rect"), composer));
+    let focused = ui.ctx().data(|d| {
+        d.get_temp::<bool>(egui::Id::new("ai-composer-focused"))
+            .unwrap_or(false)
+    });
+    ui.painter()
+        .rect_filled(composer, 12, Color32::from_gray(19));
+    ui.painter().rect_stroke(
+        composer,
+        12,
+        egui::Stroke::new(1_f32, Color32::from_gray(if focused { 66 } else { 39 })),
+        egui::StrokeKind::Inside,
+    );
+    let text = egui::Rect::from_min_max(
+        composer.min + vec2(12., 9.),
+        egui::pos2(composer.right() - 48., composer.bottom() - 9.),
+    );
+    let mut input = chat_ui::child(ui, text, "chat-composer-input");
+    let archive_busy = panel.archive_busy();
+    let response = egui::ScrollArea::vertical()
+        .id_salt(("draft-scroll", index))
+        .max_height(text.height())
+        .min_scrolled_height(0.)
+        .auto_shrink([false, false])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(&mut input, |ui| {
+            ui.add_enabled(
+                !busy && !archive_busy,
+                egui::TextEdit::multiline(&mut panel.conversations[index].draft)
+                    .id_salt(("chat-draft", index))
+                    .desired_width(text.width())
+                    .desired_rows(1)
+                    .font(egui::FontId::proportional(14.))
+                    .hint_text(format!("Message {}…", prefs.provider.label()))
+                    .frame(false)
+                    .margin(vec2(0., 0.))
+                    .return_key(egui::KeyboardShortcut::new(
+                        egui::Modifiers::SHIFT,
+                        egui::Key::Enter,
+                    )),
+            )
+        })
+        .inner;
     if panel.focus_draft {
         response.request_focus();
         panel.focus_draft = false;
     }
+    let has_focus = response.has_focus();
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new("ai-composer-focused"), has_focus));
     let enter = response.has_focus()
         && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift && !i.modifiers.ctrl);
-    ui.add_space(6.0);
-    let mut send = false;
-    ui.horizontal(|ui| {
-        note(ui, "Enter to send · Shift+Enter newline");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if busy {
-                if ui
-                    .add_enabled(
-                        !panel.stopping(),
-                        egui::Button::new(if panel.stopping() {
-                            "Stopping…"
-                        } else {
-                            "Stop"
-                        }),
-                    )
-                    .clicked()
-                {
-                    panel.cancel();
-                }
-            } else {
-                send = ui
-                    .add_enabled(
-                        !panel.conversations[index].draft.trim().is_empty()
-                            && !panel.archive_busy(),
-                        egui::Button::new("Send"),
-                    )
-                    .clicked();
-            }
-        });
-    });
-    if (send || enter) && !busy && !preview {
-        panel.send_chat(prefs, ui.ctx().clone());
-    }
-    ui.add_space(6.0);
-    note(
-        ui,
-        if prefs.provider == Provider::Local {
-            "Sent only to your local model. Chats stay in memory until you quit."
+    let button = egui::Rect::from_center_size(
+        egui::pos2(composer.right() - 24., composer.bottom() - 24.),
+        vec2(28., 28.),
+    );
+    let mut action = chat_ui::child(ui, button, "chat-composer-action");
+    let ready = !panel.conversations[index].draft.trim().is_empty() && !archive_busy;
+    let response = chat_ui::icon_button(
+        &mut action,
+        if busy { Icon::Stop } else { Icon::Send },
+        if busy { !stopping } else { ready },
+        false,
+        if busy {
+            "Stop response"
         } else {
-            "Chats stay on this device until sent to the selected provider."
+            "Send · Enter\nNew line · Shift+Enter"
         },
     );
+    if busy && response.clicked() {
+        panel.cancel();
+    }
+    if !busy && (response.clicked() || enter) && ready && !preview {
+        panel.send_chat(prefs, ui.ctx().clone());
+    }
 }
 fn usage(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
     crate::ai_overview::show(ui, panel, prefs, preview);
 }
 fn connections(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
     let account = &panel.conversations[prefs.provider.index()].account;
-    card(ui, |ui| {
+    egui::Frame::new().show(ui, |ui| {
         ui.horizontal(|ui| {
             provider_mark(ui, prefs.provider, 32.0);
             ui.vertical(|ui| {
@@ -279,13 +284,6 @@ fn connections(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, pr
                 );
             });
         });
-        if !account.engine.is_empty() {
-            ui.add_space(8.0);
-            ui.add(
-                egui::Label::new(RichText::new(&account.engine).size(11.0).color(MUTED)).truncate(),
-            )
-            .on_hover_text(&account.engine);
-        }
     });
     ui.add_space(12.0);
     match prefs.provider {
@@ -333,7 +331,7 @@ fn connections(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, pr
                 }
             });
             ui.add_space(12.0);
-            note(ui, "Model (leave blank for the provider's default)");
+            note(ui, "Model");
             let model = if prefs.provider == Provider::Codex {
                 &mut prefs.codex_model
             } else {
