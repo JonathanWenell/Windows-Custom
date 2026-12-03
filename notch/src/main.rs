@@ -42,6 +42,7 @@ mod privacy;
 mod releases;
 mod render;
 mod resize;
+mod seek;
 mod spotify_volume;
 mod startup;
 mod storage;
@@ -50,6 +51,9 @@ mod timer;
 mod timer_view;
 mod ui;
 mod volume;
+mod waveform;
+mod waveform_file;
+mod waveform_meter;
 mod wheel;
 mod worker;
 

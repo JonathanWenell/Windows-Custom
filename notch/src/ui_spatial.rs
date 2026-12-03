@@ -184,13 +184,51 @@ impl Notch {
         }
     }
     fn spatial_media(&mut self, ui: &mut egui::Ui, r: Rect) {
-        let times = track_times(self.media.position, self.media.duration);
         let bar = r.height() < 126.0;
         let narrow = r.width() < 300.0;
         let tiny = r.width() < 180.0;
-        let size = if bar {
-            34.0
-        } else if tiny {
+        let short_card = bar && r.height() >= 80.;
+        let track = if short_card {
+            Rect::from_min_size(
+                pos2(r.left() + 12., r.bottom() - 34.),
+                vec2((r.width() * 0.53 - 18.).max(4.), 28.),
+            )
+        } else if bar {
+            Rect::from_min_max(
+                pos2(r.left() + 58., r.bottom() - 13.),
+                pos2((r.right() - 108.).max(r.left() + 62.), r.bottom()),
+            )
+        } else {
+            Rect::from_min_size(
+                pos2(
+                    if narrow {
+                        r.left() + 12.
+                    } else {
+                        r.left() + 100.
+                    },
+                    r.top()
+                        + if tiny {
+                            64.
+                        } else if narrow {
+                            56.
+                        } else {
+                            49.
+                        },
+                ),
+                vec2(
+                    (r.width() - if narrow { 24. } else { 114. }).max(4.),
+                    if narrow { 18. } else { 26. },
+                ),
+            )
+        };
+        self.track_seek(ui, track);
+        let times = track_times(
+            self.scrub.value(&self.media, Instant::now()),
+            self.media.duration,
+        );
+        let size = if tiny {
+            26.0
+        } else if bar {
             34.0
         } else if narrow {
             45.0
@@ -198,11 +236,7 @@ impl Notch {
             76.0
         };
         let art = Rect::from_min_size(
-            r.min
-                + vec2(
-                    if tiny { (r.width() - size) * 0.5 } else { 12.0 },
-                    10.0_f32.min((r.height() - size) * 0.5),
-                ),
+            r.min + vec2(12.0, 10.0_f32.min((r.height() - size) * 0.5)),
             vec2(size, size),
         );
         if let Some(texture) = self.artwork.as_ref() {
@@ -210,19 +244,15 @@ impl Notch {
         } else {
             draw_icon(ui.painter(), art.shrink(10.0), Icon::Play, MUTED);
         }
-        let start = if tiny {
-            r.left() + 10.0
-        } else {
-            art.right() + 12.0
-        };
+        let start = art.right() + if tiny { 8.0 } else { 12.0 };
         let controls_y = if bar {
             r.top() + 28.0
         } else if tiny {
             r.top() + 106.0
         } else if narrow {
-            r.top() + 83.0
+            r.top() + 93.0
         } else {
-            r.top() + 95.0
+            r.top() + 107.0
         };
         let end = if bar {
             (r.right() - 106.0).max(start + 10.0)
@@ -231,10 +261,7 @@ impl Notch {
         };
         paint_single_line(
             ui,
-            Rect::from_min_max(
-                pos2(start, r.top() + if tiny { 49.0 } else { 10.0 }),
-                pos2(end, r.top() + if tiny { 69.0 } else { 30.0 }),
-            ),
+            Rect::from_min_max(pos2(start, r.top() + 10.0), pos2(end, r.top() + 30.0)),
             if self.media.title.is_empty() {
                 "Nothing playing"
             } else {
@@ -243,7 +270,7 @@ impl Notch {
             heading(if narrow { 12.0 } else { 14.0 }),
             WHITE,
         );
-        let inline_time = (bar || tiny).then(|| times.as_ref()).flatten();
+        let inline_time = (bar || narrow).then(|| times.as_ref()).flatten();
         let time_width = inline_time.map_or(0.0, |t| {
             ui.painter()
                 .layout_no_wrap(t.remaining.clone(), body_font(11.0), MUTED)
@@ -254,10 +281,13 @@ impl Notch {
         paint_single_line(
             ui,
             Rect::from_min_max(
-                pos2(start, r.top() + if tiny { 70.0 } else { 31.0 }),
+                pos2(
+                    if tiny { r.left() + 12. } else { start },
+                    r.top() + if tiny { 39.0 } else { 31.0 },
+                ),
                 pos2(
                     (end - time_width).max(start),
-                    r.top() + if tiny { 87.0 } else { 48.0 },
+                    r.top() + if tiny { 56.0 } else { 48.0 },
                 ),
             ),
             &self.media.artist,
@@ -266,16 +296,16 @@ impl Notch {
         );
         if let Some(t) = inline_time {
             ui.painter().text(
-                pos2(end, r.top() + if tiny { 78.5 } else { 39.5 }),
+                pos2(end, r.top() + if tiny { 47.5 } else { 39.5 }),
                 Align2::RIGHT_CENTER,
                 &t.remaining,
                 body_font(11.0),
                 MUTED,
             );
         }
-        if !bar && !tiny {
+        if !bar && !narrow {
             if let Some(t) = &times {
-                let y = r.top() + if narrow { 57.0 } else { 73.0 };
+                let y = r.top() + 82.0;
                 ui.painter().text(
                     pos2(start, y),
                     Align2::LEFT_CENTER,
@@ -291,42 +321,6 @@ impl Notch {
                     MUTED,
                 );
             }
-        }
-        if !bar && !narrow && times.is_some() {
-            let track = Rect::from_min_size(
-                pos2(start, r.top() + 62.0),
-                vec2((r.right() - start - 14.0).max(5.0), 2.0),
-            );
-            ui.painter().rect_filled(track, 1, Color32::from_gray(46));
-            let seek = ui.interact(
-                track.expand2(vec2(0.0, 9.0)),
-                ui.id().with("seek"),
-                if self.media.seek {
-                    Sense::click_and_drag()
-                } else {
-                    Sense::hover()
-                },
-            );
-            if self.media.seek && (seek.clicked() || seek.dragged()) {
-                if let Some(at) = seek.interact_pointer_pos() {
-                    self.media_command(MediaCommand::Action(
-                        "seek",
-                        ((at.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64
-                            * self.media.duration,
-                    ));
-                }
-            }
-            ui.painter().rect_filled(
-                Rect::from_min_size(
-                    track.min,
-                    vec2(
-                        track.width() * times.as_ref().map_or(0.0, |t| t.fraction),
-                        2.0,
-                    ),
-                ),
-                1,
-                WHITE,
-            );
         }
         let center = if bar {
             r.right() - 55.0
@@ -378,12 +372,27 @@ impl Notch {
             let confirmed = self.audio.as_ref().map_or(0.0, |a| a.volume);
             let mut value = self.volume_edit.value(&source, confirmed);
             let volume = Rect::from_min_size(
-                pos2(r.left() + 14.0, r.bottom() - 34.0),
-                vec2(r.width() - 28.0, 28.0),
+                pos2(
+                    r.left()
+                        + if short_card {
+                            r.width() * 0.53 + 6.
+                        } else {
+                            14.
+                        },
+                    r.bottom() - 34.0,
+                ),
+                vec2(
+                    if short_card {
+                        r.width() * 0.47 - 20.
+                    } else {
+                        r.width() - 28.
+                    },
+                    28.0,
+                ),
             );
             ui.scope_builder(egui::UiBuilder::new().max_rect(volume), |ui| {
                 ui.horizontal(|ui| {
-                    if !tiny {
+                    if !tiny && !short_card {
                         draw_icon(
                             ui.painter(),
                             Rect::from_center_size(
@@ -410,7 +419,7 @@ impl Notch {
                     } else {
                         &self.volume_error
                     });
-                    if !tiny {
+                    if !tiny && !short_card {
                         ui.label(
                             RichText::new(if enabled {
                                 format!("{}%", (value * 100.0).round())

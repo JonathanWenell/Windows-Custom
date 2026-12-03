@@ -1,3 +1,12 @@
+0.33.0 · A clearer timeline
+
+- Home players have a larger, clearer seek control with immediate drag feedback, hover-time previews and keyboard seeking. A drag sends one final request on release instead of a request every frame. Rejected seeks restore the real position; changing tracks cancels an unfinished drag.
+- Progress moves between provider updates using the timeline's timestamp. The elapsed and remaining labels follow scrubbing immediately, without growing the notch.
+- Short tracks can show amplitude bars. For streaming apps, these are measured from that app's local audio session as it plays; unheard sections stay dim and unknown. This cannot predict future audio or show a full Spotify waveform before listening.
+- Right-click the timeline and choose Load full waveform from audio file to reveal a local track's complete amplitude timeline, including silent intros. WAV, MP3, FLAC, M4A and Ogg are supported when their duration is reported. The file must match the current track's duration.
+- Waveform work is limited to known tracks no longer than 8 minutes. Longer videos and unknown-duration streams keep the normal seek bar and skip analysis. Local analysis also checks the file duration before creating a decoder, caps file size at 256 MB, stops after 15 seconds and cancels when the track changes.
+- Metering and file analysis stay off the UI and playback-control threads. Only amplitude bins are retained in memory; no audio recording, upload, download or waveform history is saved.
+
 0.32.0 · Chats within reach
 
 - A quieter chat workspace with a searchable chat sidebar on the right, separate Notch/This PC sources, a full-width conversation option, and draft-safe New chat.

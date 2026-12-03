@@ -1,4 +1,4 @@
-WINDOWS CUSTOM · NOTCH 0.32.0 — Rust desktop companion for Windows
+WINDOWS CUSTOM · NOTCH 0.33.0 — Rust desktop companion for Windows
 
 RUN
 Double-click Run.cmd. It opens the current build, refreshes the stable Notch.exe
@@ -9,6 +9,16 @@ You can also use the per-user Windows installer and its Start menu shortcut.
 No .NET runtime, browser, web server or account is required to run Notch.
 
 WHAT'S NEW
+0.33 adds instant seek previews and amplitude timelines for tracks up to 8 minutes.
+Streaming waveforms build as the local app plays. Right-click the timeline to load
+a matching local audio file for the full waveform, including silent intros. Longer
+tracks skip waveform work. Analysis stays local, off the UI and playback threads.
+
+Audio decoding uses the unmodified Symphonia 0.5.5 libraries (MPL-2.0).
+Their source and notices are available at:
+https://github.com/pdeljanov/Symphonia/tree/v0.5.5
+License: https://www.mozilla.org/MPL/2.0/
+
 0.32 adds a right-hand chat sidebar, PC conversation browsing, Claude model/effort
 discovery and local Code usage estimates. Import conversation JSON exports for
 regular Claude/ChatGPT web or desktop chats. Settings > Island adds size presets,

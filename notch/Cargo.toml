@@ -1,12 +1,13 @@
 [package]
 name = "notch"
-version = "0.32.0"
+version = "0.33.0"
 edition = "2024"
 description = "A local Rust desktop notch for Windows"
 
 [dependencies]
 velopack = { version = "=1.2.161", features = ["public-utils"] }
 semver = "=1.0.28"
+symphonia = { version = "=0.5.5", default-features = false, features = ["mp3", "flac", "pcm", "wav", "aac", "isomp4", "ogg", "vorbis"] }
 url = "=2.5.9"
 ureq = { version = "=3.5.2", features = ["json"] }
 zeroize = "=1.9.0"

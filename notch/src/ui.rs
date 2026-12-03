@@ -27,6 +27,7 @@ include!("ui_spatial.rs");
 
 include!("ui_home_extras.rs");
 include!("ui_details.rs");
+include!("ui_seek.rs");
 
 const WHITE: Color32 = Color32::from_rgb(236, 236, 239);
 const MUTED: Color32 = Color32::from_rgb(170, 170, 176);
@@ -126,6 +127,9 @@ pub struct Notch {
     history: History,
     media: Media,
     playback_feedback: crate::playback::Feedback,
+    scrub: crate::seek::Scrub,
+    waveform: crate::waveform::Waveform,
+    waveform_loader: crate::waveform_file::Loader,
     battery: Battery,
     audio: Option<AppAudio>,
     volume_edit: crate::volume::Edit,
@@ -194,6 +198,7 @@ pub struct Notch {
     settings_save_due: Option<Instant>,
     resize_test: Option<ResizeTest>,
     polish_preview: Option<PolishPreview>,
+    seek_preview: Option<SeekPreview>,
     viewport_updates: usize,
     settings_write_requests: std::cell::Cell<usize>,
     popups: Popups,
@@ -295,6 +300,9 @@ impl Notch {
             ui_ctx: cc.egui_ctx.clone(),
             media: Media::default(),
             playback_feedback: crate::playback::Feedback::default(),
+            scrub: crate::seek::Scrub::default(),
+            waveform: crate::waveform::Waveform::default(),
+            waveform_loader: crate::waveform_file::Loader::default(),
             battery: Battery::default(),
             audio: None,
             volume_edit: crate::volume::Edit::default(),
@@ -368,6 +376,7 @@ impl Notch {
             settings_save_due: None,
             resize_test: None,
             polish_preview: None,
+            seek_preview: None,
             viewport_updates: 0,
             settings_write_requests: std::cell::Cell::new(0),
             popups: Popups::default(),
@@ -820,10 +829,16 @@ impl Notch {
                     audio.app_name = "VLC".into();
                     audio.control = AudioControl::AppMixer;
                 }
-            } else if app.preview_view.as_deref() == Some("home-spatial") {
+            } else if matches!(
+                app.preview_view.as_deref(),
+                Some("home-spatial") | Some("seek-test")
+            ) {
                 app.tab = Tab::Media;
                 app.seed_preview(&cc.egui_ctx);
                 app.artwork = app.textures.get(&1).cloned();
+                if app.preview_view.as_deref() == Some("seek-test") {
+                    app.seek_preview = Some(SeekPreview::default());
+                }
             } else if app.preview_view.as_deref() == Some("media") {
                 app.tab = Tab::Media;
             } else if matches!(
@@ -1031,6 +1046,36 @@ impl Notch {
             if std::env::args().any(|arg| arg == "--preview-live-stream") {
                 app.media.duration = 0.0;
             }
+            if std::env::args().any(|arg| arg == "--preview-long-track") {
+                app.media.duration = 3600.;
+            }
+            if std::env::args().any(|arg| arg == "--preview-no-seek") {
+                app.media.seek = false;
+            }
+            app.waveform.select(&app.media);
+            if std::env::args().any(|arg| arg == "--preview-waveform")
+                && crate::waveform::eligible(app.media.duration)
+            {
+                app.waveform.peaks = (0..crate::waveform::BINS)
+                    .map(|i| {
+                        let t = i as f64 / crate::waveform::BINS as f64 * app.media.duration;
+                        if std::env::args().any(|arg| arg == "--preview-partial-waveform")
+                            && t > app.media.position
+                        {
+                            None
+                        } else {
+                            Some(if t < 30. {
+                                0.
+                            } else {
+                                0.12 + ((i as f32 * 0.19).sin() * (i as f32 * 0.67).cos()).abs()
+                                    * 0.7
+                            })
+                        }
+                    })
+                    .collect();
+                app.waveform.complete =
+                    !std::env::args().any(|arg| arg == "--preview-partial-waveform");
+            }
         }
         if app.preview.is_none() && std::env::args().any(|arg| arg == "--import-data") {
             app.tab = Tab::Settings;
@@ -1058,7 +1103,17 @@ impl Notch {
                 Instant::now(),
             );
             if action == "play" {
+                let position = self.scrub.value(&self.media, Instant::now());
+                self.media.position = position;
                 self.media.playing = !self.media.playing;
+                self.scrub.playback_changed(&self.media, Instant::now());
+            }
+            if action == "seek" {
+                self.scrub
+                    .submitted(id, position, &self.media, Instant::now());
+                if let Some(test) = self.seek_preview.as_mut() {
+                    test.commands.push(position);
+                }
             }
             if self.preview.is_none()
                 && self
@@ -1073,6 +1128,7 @@ impl Notch {
                     .is_err()
             {
                 self.playback_feedback.finish(id, false, &mut self.media);
+                self.scrub.finish(id, false);
                 self.status = "Playback controls are unavailable.".into();
             }
         } else {
@@ -1224,6 +1280,7 @@ impl Notch {
                     }
                 }
                 Event::PlaybackApplied(id, ok) => {
+                    self.scrub.finish(id, ok);
                     let latest = self.playback_feedback.finish(id, ok, &mut self.media);
                     if !ok && latest {
                         self.status = "The media app didn’t accept that command.".into();
@@ -1231,6 +1288,9 @@ impl Notch {
                 }
                 Event::Media(mut media, battery, audio) => {
                     self.playback_feedback.reconcile(&mut media, Instant::now());
+                    self.scrub.observe(&media, Instant::now());
+                    self.waveform.select(&media);
+                    self.waveform_loader.select(&crate::seek::Track::of(&media));
                     if self.media.source_id != media.source_id {
                         self.volume_error.clear();
                         self.volume_edit.cancel();
@@ -1257,6 +1317,9 @@ impl Notch {
                 Event::Search(results) => {
                     self.results = results;
                     self.result_index = self.result_index.min(self.results.len().saturating_sub(1));
+                }
+                Event::WaveSample(track, duration, position, peak) => {
+                    self.waveform.sample(&track, duration, position, peak);
                 }
             }
         }
@@ -2236,19 +2299,18 @@ impl Notch {
                                 .truncate(),
                             );
                             ui.add_space(4.0);
-                            if let Some(position) = seek_bar(
-                                ui,
-                                self.media.position,
-                                self.media.duration,
-                                self.media.seek,
-                            ) {
-                                self.media_command(MediaCommand::Action("seek", position));
-                            }
+                            let (track, _) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 26.),
+                                Sense::hover(),
+                            );
+                            self.track_seek(ui, track);
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(time(self.media.position))
-                                        .size(12.0)
-                                        .color(MUTED),
+                                    RichText::new(time(
+                                        self.scrub.value(&self.media, Instant::now()),
+                                    ))
+                                    .size(12.0)
+                                    .color(MUTED),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
@@ -5012,6 +5074,10 @@ impl Notch {
     }
 
     fn preview_events(&mut self, ctx: &egui::Context) {
+        if self.seek_preview.is_some() {
+            ctx.request_repaint();
+            return;
+        }
         if self.polish_preview.is_some() {
             self.polish_preview_events(ctx);
             return;
@@ -5308,6 +5374,10 @@ impl Notch {
 
 impl eframe::App for Notch {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.seek_preview.is_some() {
+            self.seek_preview_input(ctx, raw);
+            return;
+        }
         if self.polish_preview.is_some() {
             self.polish_preview_input(ctx, raw);
             return;
@@ -5720,6 +5790,8 @@ impl eframe::App for Notch {
             self.popup_display = None;
         }
         let busy = resizing
+            || egui::Popup::is_any_open(ctx)
+            || self.waveform.loading
             || ai_interaction_busy(ctx, self.tab == Tab::Ai, self.ai.busy())
             || self.sleep.pending()
             || self.sleep_feedback.is_some()
@@ -6152,7 +6224,8 @@ impl eframe::App for Notch {
                 && self.resize_drag.is_none()
                 && !self.rect.expand(5.0).contains(local)
                 && !self.resize_toolbar.contains(local));
-        let pass = pass && !self.sleep_feedback_rect.contains(local);
+        let pass =
+            pass && !self.sleep_feedback_rect.contains(local) && !egui::Popup::is_any_open(ctx);
         if pass != self.passthrough && self.preview.is_none() {
             ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(pass));
             self.passthrough = pass;
@@ -6684,47 +6757,6 @@ fn play_button(ui: &mut egui::Ui, playing: bool, enabled: bool) -> bool {
     clicked
 }
 
-fn seek_bar(ui: &mut egui::Ui, position: f64, duration: f64, enabled: bool) -> Option<f64> {
-    let (r, response) = ui.allocate_exact_size(
-        vec2(ui.available_width().max(40.0), 9.0),
-        if enabled {
-            Sense::click_and_drag()
-        } else {
-            Sense::hover()
-        },
-    );
-    let mut value = position;
-    let pointer = response.interact_pointer_pos().or_else(|| {
-        if response.drag_stopped() {
-            ui.input(|i| i.pointer.latest_pos())
-        } else {
-            None
-        }
-    });
-    if enabled && (response.dragged() || response.clicked() || response.drag_stopped()) {
-        if let Some(p) = pointer {
-            value = (((p.x - r.left()) / r.width()).clamp(0.0, 1.0) as f64) * duration;
-        }
-    }
-    let bar = Rect::from_min_size(pos2(r.left(), r.center().y - 1.0), vec2(r.width(), 2.0));
-    ui.painter()
-        .rect_filled(bar, 1, Color32::from_rgb(55, 55, 60));
-    let end = r.left() + r.width() * (value / duration.max(1.0)).clamp(0.0, 1.0) as f32;
-    ui.painter().rect_filled(
-        Rect::from_min_max(bar.min, pos2(end, bar.bottom())),
-        1,
-        WHITE,
-    );
-    if enabled && (response.hovered() || response.dragged()) {
-        ui.painter()
-            .circle_filled(pos2(end, r.center().y), 3.0, WHITE);
-    }
-    if enabled && (response.clicked() || response.drag_stopped()) {
-        Some(value)
-    } else {
-        None
-    }
-}
 fn texture(ctx: &egui::Context, name: String, pixels: Pixels) -> TextureHandle {
     ctx.load_texture(
         name,

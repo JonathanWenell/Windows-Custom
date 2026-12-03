@@ -51,6 +51,7 @@ pub enum Event {
     AudioApplied(String, u64, Option<AppAudio>, Result<(), String>),
     Search(Vec<(String, PathBuf)>),
     PlaybackApplied(u64, bool),
+    WaveSample(crate::seek::Track, f64, f64, f32),
 }
 pub enum MediaCommand {
     Refresh,
@@ -132,7 +133,14 @@ impl Workers {
                 })
             })
             .expect("Couldn’t start playback controls");
-        thread::spawn(move || media_loop(media_rx, worker_events, worker_ctx));
+        let (wave_tx, wave_rx) = mpsc::channel();
+        let wave_events = events.clone();
+        let wave_ctx = ctx.clone();
+        thread::Builder::new()
+            .name("notch-waveform-meter".into())
+            .spawn(move || crate::waveform_meter::run(wave_rx, wave_events, wave_ctx))
+            .expect("Couldn't start audio metering");
+        thread::spawn(move || media_loop(media_rx, worker_events, worker_ctx, wave_tx));
         thread::spawn(move || search_loop(search_rx, events, ctx));
         (
             Self {
@@ -512,7 +520,12 @@ fn coalesce_volume(
     }
     command
 }
-fn media_loop(rx: Receiver<MediaCommand>, tx: Sender<Event>, ctx: egui::Context) {
+fn media_loop(
+    rx: Receiver<MediaCommand>,
+    tx: Sender<Event>,
+    ctx: egui::Context,
+    waves: Sender<Media>,
+) {
     let mut audio = platform::Audio::new();
     let mut player = platform::Player::new();
     let mut next = Instant::now();
@@ -575,6 +588,7 @@ fn media_loop(rx: Receiver<MediaCommand>, tx: Sender<Event>, ctx: egui::Context)
         }
         if Instant::now() >= next {
             let media = player.read().unwrap_or_default();
+            let _ = waves.send(media.clone());
             current_source = media.source_id.clone();
             let app_audio = audio.read(&current_source);
             emit(

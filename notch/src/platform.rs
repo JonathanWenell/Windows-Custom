@@ -386,7 +386,14 @@ impl Player {
                 title,
                 artist,
                 playing: playback.PlaybackStatus()? == Status::Playing,
-                position: ((timeline.Position()?.Duration - start) as f64 / 10_000_000.0).max(0.0),
+                position: crate::seek::snapshot_position(
+                    (timeline.Position()?.Duration - start) as f64 / 10_000_000.,
+                    (timeline.EndTime()?.Duration - start) as f64 / 10_000_000.,
+                    playback.PlaybackStatus()? == Status::Playing,
+                    timeline.LastUpdatedTime().ok().map(|t| t.UniversalTime),
+                    (chrono::Utc::now().timestamp_micros() as i128 * 10
+                        + 116_444_736_000_000_000i128) as i64,
+                ),
                 duration: ((timeline.EndTime()?.Duration - start) as f64 / 10_000_000.0).max(0.0),
                 toggle: controls.IsPlayPauseToggleEnabled()?,
                 previous: controls.IsPreviousEnabled()?,
@@ -419,7 +426,16 @@ impl Player {
             "pause" => s.TryPauseAsync(),
             "previous" => s.TrySkipPreviousAsync(),
             "next" => s.TrySkipNextAsync(),
-            "seek" => s.TryChangePlaybackPositionAsync((position.max(0.) * 10_000_000.) as i64),
+            "seek" => {
+                let timeline = s.GetTimelineProperties().ok()?;
+                let start = timeline.StartTime().ok()?.Duration;
+                let end = timeline.EndTime().ok()?.Duration;
+                s.TryChangePlaybackPositionAsync(
+                    start
+                        .saturating_add((position.max(0.) * 10_000_000.) as i64)
+                        .clamp(start, end.max(start)),
+                )
+            }
             _ => return None,
         }
         .ok()?;

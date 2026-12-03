@@ -37,6 +37,22 @@ pub struct Audio {
     spotify: Spotify,
 }
 impl Audio {
+    /// App-session peaks only; never reads the microphone or the system mix.
+    pub fn peak(&mut self, source: &str) -> Option<f32> {
+        self.select(source);
+        self.sessions
+            .iter()
+            .filter(|s| s.active())
+            .filter_map(|s| unsafe {
+                s.control
+                    .cast::<windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation>()
+                    .ok()?
+                    .GetPeakValue()
+                    .ok()
+                    .filter(|v| v.is_finite())
+            })
+            .reduce(f32::max)
+    }
     pub fn new() -> Self {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
