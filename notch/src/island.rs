@@ -2,6 +2,7 @@
 pub struct Island {
     pub expanded: bool,
     pub click_to_expand: bool,
+    pub instant_leave: bool,
     hover_since: Option<f64>,
     away_since: Option<f64>,
     hover_armed: bool,
@@ -13,6 +14,7 @@ impl Island {
         Self {
             expanded: false,
             click_to_expand: false,
+            instant_leave: false,
             hover_since: None,
             away_since: None,
             hover_armed: true,
@@ -55,9 +57,9 @@ impl Island {
         if self.expanded {
             if hovered || busy {
                 self.away_since = None;
-            } else if now >= self.hold_until {
+            } else if self.instant_leave || now >= self.hold_until {
                 let away = self.away_since.get_or_insert(now);
-                if now - *away >= 0.65 {
+                if self.instant_leave || now - *away >= 0.65 {
                     self.reveal();
                 }
             }
@@ -73,6 +75,21 @@ impl Island {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn zero_delay_closes_on_the_first_leave_but_preserves_active_interactions() {
+        let mut island = Island::new();
+        island.instant_leave = true;
+        island.open(1.0);
+        island.update(1.01, false, true);
+        assert!(island.expanded);
+        island.update(1.02, true, false);
+        assert!(island.expanded);
+        island.update(1.03, false, false);
+        assert!(!island.expanded);
+        island.update(2.0, true, false);
+        island.update(2.2, true, false);
+        assert!(island.expanded);
+    }
     #[test]
     fn click_mode_never_opens_on_hover_and_can_still_reveal_and_collapse() {
         let mut island = Island::new();

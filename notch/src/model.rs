@@ -43,6 +43,13 @@ pub enum HomeLayout {
     #[default]
     Grid,
     Stack,
+    Wide,
+    Split,
+}
+impl HomeLayout {
+    pub fn spatial(self) -> bool {
+        matches!(self, Self::Wide | Self::Split)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -80,6 +87,8 @@ pub struct Settings {
     pub home_order: Vec<HomeWidget>,
     pub home_hidden: Vec<HomeWidget>,
     pub home_layout: HomeLayout,
+    pub home_wide: Vec<HomeWidget>,
+    pub home_split: Vec<HomeWidget>,
     #[serde(default)]
     pub home_version: u8,
     pub hidden_tabs: Vec<String>,
@@ -132,6 +141,8 @@ impl Default for Settings {
             home_order: HomeWidget::ALL.to_vec(),
             home_hidden: vec![HomeWidget::Clipboard, HomeWidget::Timer],
             home_layout: HomeLayout::Grid,
+            home_wide: HomeWidget::ALL.to_vec(),
+            home_split: HomeWidget::ALL.to_vec(),
             home_version: 2,
             hidden_tabs: Vec::new(),
             monitor_id: String::new(),
@@ -203,7 +214,23 @@ impl Settings {
         });
         self.hidden_tabs.sort();
         self.hidden_tabs.dedup();
-        self.hide_delay = self.hide_delay.clamp(2, 120);
+        for slots in [&mut self.home_wide, &mut self.home_split] {
+            let mut seen = Vec::new();
+            slots.retain(|w| {
+                if seen.contains(w) {
+                    false
+                } else {
+                    seen.push(*w);
+                    true
+                }
+            });
+            for w in HomeWidget::ALL {
+                if !slots.contains(&w) {
+                    slots.push(w);
+                }
+            }
+        }
+        self.hide_delay = self.hide_delay.min(120);
         self.image_limit = self.image_limit.clamp(5, 100);
         if self.layout_version == 0 {
             self.floating = false;
@@ -211,7 +238,7 @@ impl Settings {
         }
         self.compact_width = self.compact_width.clamp(180, 420);
         self.compact_height = self.compact_height.clamp(28, 72);
-        self.panel_width = self.panel_width.clamp(480, 900);
+        self.panel_width = self.panel_width.clamp(480, 1400);
         self.panel_height = self.panel_height.clamp(220, 700);
         self.reveal_width = self.reveal_width.clamp(180, 800).max(self.compact_width);
         self.reveal_height = self
@@ -225,6 +252,20 @@ impl Settings {
             .copied()
             .filter(|w| !self.home_hidden.contains(w))
             .collect()
+    }
+    pub fn home_slots(&self) -> &[HomeWidget] {
+        match self.home_layout {
+            HomeLayout::Wide => &self.home_wide,
+            HomeLayout::Split => &self.home_split,
+            _ => &self.home_order,
+        }
+    }
+    pub fn set_home_slots(&mut self, slots: Vec<HomeWidget>) {
+        match self.home_layout {
+            HomeLayout::Wide => self.home_wide = slots,
+            HomeLayout::Split => self.home_split = slots,
+            _ => self.home_order = slots,
+        }
     }
     pub fn move_widget(&mut self, widget: HomeWidget, to: usize) {
         if let Some(from) = self.home_order.iter().position(|w| *w == widget) {
@@ -399,6 +440,29 @@ impl HideState {
 mod tests {
     use super::*;
     #[test]
+    fn instant_hiding_and_independent_spatial_presets_survive_normalization_and_roundtrip() {
+        let mut s = Settings::default();
+        s.hide_delay = 0;
+        s.home_layout = HomeLayout::Wide;
+        s.panel_width = 1300;
+        s.home_wide = vec![HomeWidget::Clipboard, HomeWidget::Media, HomeWidget::Media];
+        s.home_split.swap(0, 5);
+        s.normalize();
+        assert_eq!(s.hide_delay, 0);
+        assert_eq!(s.panel_width, 1300);
+        assert_eq!(s.home_wide.len(), 6);
+        assert_eq!(s.home_wide[0], HomeWidget::Clipboard);
+        assert_eq!(s.home_split[0], HomeWidget::Timer);
+        let restored: Settings = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(restored.home_wide, s.home_wide);
+        assert_eq!(restored.home_split, s.home_split);
+        assert_eq!(restored.home_layout, HomeLayout::Wide);
+        let old: Settings =
+            serde_json::from_str(r#"{"home_layout":"grid","layout_version":1}"#).unwrap();
+        assert_eq!(old.home_wide, HomeWidget::ALL.to_vec());
+        assert_eq!(old.home_layout, HomeLayout::Grid);
+    }
+    #[test]
     fn existing_copies_stop_showing_track_popups_once_and_new_island_choices_persist() {
         let mut settings: Settings =
             serde_json::from_str(r#"{"popup_tracks":true,"compact_width":310}"#).unwrap();
@@ -541,7 +605,7 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.compact_width, 180);
         assert_eq!(settings.compact_height, 72);
-        assert_eq!(settings.panel_width, 900);
+        assert_eq!(settings.panel_width, 1400);
         assert_eq!(settings.panel_height, 220);
     }
     #[test]

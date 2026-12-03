@@ -26,13 +26,15 @@ fn key() -> egui::Id {
     egui::Id::new("notch-home-reorder")
 }
 pub fn is_dragging(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<State>(key()))
-        .is_some_and(|s| s.drag.is_some())
+    crate::home_board::is_dragging(ctx)
+        || ctx
+            .data(|d| d.get_temp::<State>(key()))
+            .is_some_and(|s| s.drag.is_some())
 }
 pub fn cancel(ctx: &egui::Context, settings: &mut Settings) -> bool {
     let mut state = ctx.data(|d| d.get_temp::<State>(key())).unwrap_or_default();
     let Some(drag) = state.drag.take() else {
-        return false;
+        return crate::home_board::cancel(ctx, settings);
     };
     settings.home_order = drag.original;
     state.suppressed = true;
@@ -342,6 +344,7 @@ mod tests {
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     egui::ScrollArea::vertical()
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                         .max_height(600.0)
                         .show(ui, |ui| {
                             targets = show(ui, s);

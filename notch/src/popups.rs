@@ -138,9 +138,9 @@ impl Popups {
             self.push(
                 Notice {
                     kind: Kind::Timer,
-                    title: "Focus complete".into(),
-                    detail: "Time for a little break.".into(),
-                    level: Some(1.0),
+                    title: "Time’s up".into(),
+                    detail: "Timer complete".into(),
+                    level: None,
                 },
                 now,
             );

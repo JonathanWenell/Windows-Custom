@@ -1,3 +1,11 @@
+0.29.0 · Room to arrange
+
+Settings > Home adds Wide and Board presets alongside Cards and Stack. Drag a grip to swap blocks into spaces across the panel, including the music block. Each spatial preset remembers its arrangement; visibility switches remain separate from dragging. Neighbours move live, Escape restores the original arrangement, and saving waits until release. Expanded width can be dragged up to 1400 logical pixels, within the monitor.
+
+The hide delay now starts at 0 seconds. Zero also closes the expanded notch on pointer leave; active typing, dragging and provider work still keep it open.
+Image columns fit the available width. Filenames move into tooltips, Clear stays inside the panel, and automatic height follows the visible rows. Redundant page titles and audio status text are removed; unavailable volume controls still explain their state on hover. Scrollbars are hidden while scrolling remains available.
+Search has left-aligned results, file locations, keyboard navigation and a compact automatic height. The timer drops its duplicated heading and its completion notice uses a smaller amber clock without a filled progress line.
+
 0.28.1 · Focus handoff
 
 The AI draft keeps its text when you switch apps, while releasing the notch so normal collapse and idle hiding work again. An in-progress reply can still keep the panel open. A native egui focus-loss regression test covers the handoff.

@@ -78,6 +78,7 @@ fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &Preferences, preview: bool
     });
     ui.add_space(7.0);
     egui::ScrollArea::vertical()
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .id_salt(("ai-messages", index))
         .max_height(280.0)
         .min_scrolled_height(190.0)

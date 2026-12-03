@@ -23,6 +23,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+include!("ui_spatial.rs");
+
 const WHITE: Color32 = Color32::from_rgb(236, 236, 239);
 const MUTED: Color32 = Color32::from_rgb(170, 170, 176);
 const GREEN: Color32 = Color32::from_rgb(138, 220, 159);
@@ -109,6 +111,8 @@ enum Icon {
     ChevronRight,
     Grid,
     Chat,
+    Mic,
+    Lock,
 }
 
 pub struct Notch {
@@ -519,7 +523,7 @@ impl Notch {
                 let (title, detail, level) = match kind {
                     PopupKind::Volume => ("Volume 45%", "Spotify", Some(0.45)),
                     PopupKind::Charging => ("Charging", "87% battery", Some(0.87)),
-                    PopupKind::Timer => ("Focus complete", "Your timer has finished.", Some(1.0)),
+                    PopupKind::Timer => ("Time’s up", "Timer complete", None),
                     PopupKind::Track => ("Light Switch", "Charlie Puth", None),
                 };
                 app.popups.push(
@@ -603,11 +607,15 @@ impl Notch {
                     audio.app_name = "VLC".into();
                     audio.control = AudioControl::AppMixer;
                 }
+            } else if app.preview_view.as_deref() == Some("home-spatial") {
+                app.tab = Tab::Media;
+                app.seed_preview(&cc.egui_ctx);
+                app.artwork = app.textures.get(&1).cloned();
             } else if app.preview_view.as_deref() == Some("media") {
                 app.tab = Tab::Media;
             } else if matches!(
                 app.preview_view.as_deref(),
-                Some("shelf-pinned") | Some("images-pinned")
+                Some("shelf-pinned") | Some("images-pinned") | Some("images-many")
             ) {
                 app.seed_preview(&cc.egui_ctx);
                 app.tab = if app.preview_view.as_deref() == Some("shelf-pinned") {
@@ -617,6 +625,21 @@ impl Notch {
                 };
                 app.history.shelf[0].pinned = true;
                 app.history.images[0].pinned = true;
+                if app.preview_view.as_deref() == Some("images-many") {
+                    let samples = app.history.images.clone();
+                    app.history.images = (0..18)
+                        .map(|i| {
+                            let mut e = samples[i % 4].clone();
+                            let old = e.id;
+                            e.id = 100 + i as u64;
+                            e.label = format!("Capture 03 Dec 11:{i:02}");
+                            if let Some(t) = app.textures.get(&old).cloned() {
+                                app.textures.insert(e.id, t);
+                            }
+                            e
+                        })
+                        .collect();
+                }
             } else if app
                 .preview_view
                 .as_deref()
@@ -1072,7 +1095,14 @@ impl Notch {
         } else {
             0.0
         };
-        let reserved = dock_step * 4.0 + 12.0 + battery_space + if narrow { 88.0 } else { 96.0 };
+        let reserved = dock_step * 4.0
+            + 12.0
+            + battery_space
+            + if self.settings.clock_expanded {
+                if narrow { 88.0 } else { 96.0 }
+            } else {
+                0.0
+            };
         let slots = ((ui.available_width() - reserved - 8.0) / nav_step)
             .floor()
             .max(2.0) as usize;
@@ -1231,22 +1261,6 @@ impl Notch {
                 }
                 if self.settings.clock_expanded {
                     self.expanded_clock_ui(ui, if narrow { 82.0 } else { 90.0 });
-                } else {
-                    ui.label(
-                        RichText::new(match self.tab {
-                            Tab::Media => "Now playing",
-                            Tab::Clipboard => "Clipboard",
-                            Tab::Images => "Captures",
-                            Tab::Files => "File shelf",
-                            Tab::Timer => "Focus",
-                            Tab::Search => "Search",
-                            Tab::Settings => "Settings",
-                            Tab::Ai => "AI",
-                            Tab::All => "All tools",
-                        })
-                        .font(heading(10.0))
-                        .color(MUTED),
-                    );
                 }
             });
         });
@@ -1580,6 +1594,12 @@ impl Notch {
     }
 
     fn home_height(&self) -> f32 {
+        if self.settings.home_layout.spatial() {
+            return crate::home_board::height(
+                &self.settings,
+                self.settings.panel_width as f32 - 28.0,
+            ) + 82.0;
+        }
         let widgets = self.settings.home_widgets();
         let content = if self.home_content_height > 0.0 {
             self.home_content_height
@@ -1599,12 +1619,16 @@ impl Notch {
         content
             + 74.0
             + if widgets.contains(&HomeWidget::Media) {
-                58.0
+                36.0
             } else {
                 0.0
             }
     }
     fn media_ui(&mut self, ui: &mut egui::Ui) {
+        if self.settings.home_layout.spatial() {
+            self.spatial_home_ui(ui);
+            return;
+        }
         let start = ui.cursor().min.y;
         ui.add_space(7.0);
         let rows = self.settings.home_rows();
@@ -2091,6 +2115,8 @@ impl Notch {
                     self.settings.home_order = HomeWidget::ALL.to_vec();
                     self.settings.home_hidden = Settings::default().home_hidden;
                     self.settings.home_layout = HomeLayout::Grid;
+                    self.settings.home_wide = HomeWidget::ALL.to_vec();
+                    self.settings.home_split = HomeWidget::ALL.to_vec();
                     self.settings.hidden_tabs.clear();
                 }
             });
@@ -2101,21 +2127,32 @@ impl Notch {
                 .color(MUTED),
         );
         ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Card layout").size(12.0).color(MUTED));
-            ui.selectable_value(
-                &mut self.settings.home_layout,
-                HomeLayout::Grid,
-                "Two columns",
-            );
-            ui.selectable_value(
-                &mut self.settings.home_layout,
-                HomeLayout::Stack,
-                "Full width",
-            );
+        let old_layout = self.settings.home_layout;
+        ui.horizontal_wrapped(|ui| {
+            for (layout, label) in [
+                (HomeLayout::Grid, "Cards"),
+                (HomeLayout::Stack, "Stack"),
+                (HomeLayout::Wide, "Wide"),
+                (HomeLayout::Split, "Board"),
+            ] {
+                if ui.selectable_label(old_layout == layout, label).clicked() {
+                    crate::home_editor::cancel(ui.ctx(), &mut self.settings);
+                    self.settings.home_layout = layout;
+                    self.home_content_height = 0.0;
+                    if layout.spatial() {
+                        self.settings.panel_width =
+                            if layout == HomeLayout::Wide { 960 } else { 760 };
+                        self.settings.auto_panel_height = true;
+                    }
+                }
+            }
         });
         ui.add_space(9.0);
-        crate::home_editor::show(ui, &mut self.settings);
+        if self.settings.home_layout.spatial() {
+            crate::home_board::show(ui, &mut self.settings);
+        } else {
+            crate::home_editor::show(ui, &mut self.settings);
+        }
         divider(ui);
         egui::CollapsingHeader::new("Navigation tabs").show(ui, |ui| {
             ui.label(
@@ -2273,13 +2310,6 @@ impl Notch {
         ui.painter().text(
             header.left_center(),
             Align2::LEFT_CENTER,
-            "Clipboard",
-            heading(15.0),
-            WHITE,
-        );
-        ui.painter().text(
-            header.left_center() + vec2(80.0, 0.0),
-            Align2::LEFT_CENTER,
             if query.is_empty() {
                 total.to_string()
             } else {
@@ -2404,6 +2434,7 @@ impl Notch {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let mut scroll = egui::ScrollArea::vertical()
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .id_salt("clipboard-list")
                     .max_height((self.body_height - 44.0).max(48.0))
                     .auto_shrink([false, false]);
@@ -2566,14 +2597,13 @@ impl Notch {
             self.clipboard_ui(ui);
             return;
         }
-        let (title, items) = match kind {
+        let (_title, items) = match kind {
             Kind::Text => ("Clipboard", self.history.clipboard.clone()),
             Kind::Image => ("Images", self.history.images.clone()),
             Kind::File => ("File shelf", self.history.shelf.clone()),
         };
         ui.add_space(5.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(title).font(heading(15.0)));
             ui.label(
                 RichText::new(format!("{}", items.len()))
                     .size(12.0)
@@ -2604,7 +2634,8 @@ impl Notch {
         });
         ui.add_space(6.0);
         egui::ScrollArea::vertical()
-            .max_height((self.body_height - 112.0).max(50.0))
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .max_height((self.body_height - 78.0).max(50.0))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if items.is_empty() {
@@ -2623,8 +2654,14 @@ impl Notch {
                     ui.add_space(32.0);
                 }
                 {
-                    let width = 93.0;
-                    for chunk in items.chunks(5) {
+                    let gap = ui.spacing().item_spacing.x;
+                    let columns = ((ui.available_width() + gap) / (84.0 + gap))
+                        .floor()
+                        .max(1.0) as usize;
+                    let width = ((ui.available_width() - gap * (columns - 1) as f32)
+                        / columns as f32)
+                        .floor();
+                    for chunk in items.chunks(columns) {
                         ui.horizontal_top(|ui| {
                             for entry in chunk {
                                 if kind == Kind::Image
@@ -2637,7 +2674,7 @@ impl Notch {
                                     self.request_thumb(entry);
                                 }
                                 ui.allocate_ui_with_layout(
-                                    vec2(width, 99.0),
+                                    vec2(width, if kind == Kind::Image { 80.0 } else { 99.0 }),
                                     Layout::top_down(Align::Center),
                                     |ui| {
                                         let (r, response) = ui.allocate_exact_size(
@@ -2725,12 +2762,17 @@ impl Notch {
                                                 GREEN,
                                             );
                                         }
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&entry.label).size(12.0).color(MUTED),
-                                            )
-                                            .truncate(),
-                                        );
+                                        response.on_hover_text(&entry.label);
+                                        if kind != Kind::Image {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&entry.label)
+                                                        .size(12.0)
+                                                        .color(MUTED),
+                                                )
+                                                .truncate(),
+                                            );
+                                        }
                                     },
                                 );
                             }
@@ -2763,7 +2805,22 @@ impl Notch {
                 self.selected = None;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if small_button(ui, "Clear all…", !items.is_empty()) {
+                let clear = ui.add_enabled(
+                    !items.is_empty(),
+                    egui::Button::new(RichText::new("Clear all…").size(12.0)).corner_radius(8),
+                );
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::new("gallery-clear-bounds"),
+                        [
+                            clear.rect.left(),
+                            clear.rect.top(),
+                            clear.rect.right(),
+                            clear.rect.bottom(),
+                        ],
+                    )
+                });
+                if clear.clicked() {
                     self.confirm_clear = Some(kind.clone());
                     self.clear_include_pinned = false;
                 }
@@ -2789,16 +2846,6 @@ impl Notch {
                 ui.checkbox(&mut self.clear_include_pinned, "Include pinned");
             });
         }
-        ui.add_space(3.0);
-        ui.label(
-            RichText::new(match kind {
-                Kind::Text => "Text is encrypted for your Windows user. Double-click to copy.",
-                Kind::Image => "Saved locally · drag out to another app · newest images kept.",
-                Kind::File => "Drop in · drag out · copy to paste · originals are never deleted.",
-            })
-            .size(12.0)
-            .color(MUTED),
-        );
     }
     fn request_capture(&mut self, snip: bool) {
         self.popups.dismiss();
@@ -2839,8 +2886,16 @@ impl Notch {
                 ui.set_opacity(shown * ((self.popup_blend.value - 0.18) / 0.82).clamp(0.0, 1.0));
                 let (r, response) = ui.allocate_exact_size(vec2(width, 78.0), Sense::click());
                 let tile = Rect::from_min_size(r.min + vec2(16.0, 17.0), vec2(40.0, 40.0));
-                ui.painter()
-                    .rect_filled(tile, 11, Color32::from_rgb(25, 33, 32));
+                if notice.kind == PopupKind::Timer {
+                    ui.painter().circle_stroke(
+                        tile.center(),
+                        17.0,
+                        Stroke::new(1.2_f32, crate::timer::ORANGE.gamma_multiply(0.55)),
+                    );
+                } else {
+                    ui.painter()
+                        .rect_filled(tile, 11, Color32::from_rgb(25, 33, 32));
+                }
                 let icon = match notice.kind {
                     PopupKind::Volume => {
                         if notice.level == Some(0.0) {
@@ -2850,13 +2905,22 @@ impl Notch {
                         }
                     }
                     PopupKind::Charging => Icon::Bolt,
-                    PopupKind::Timer => Icon::Check,
+                    PopupKind::Timer => Icon::Clock,
                     PopupKind::Track => Icon::Play,
                 };
                 if notice.kind == PopupKind::Track && self.artwork.is_some() {
                     paint_image(ui, self.artwork.as_ref().unwrap(), tile, 10.0, true);
                 } else {
-                    draw_icon(ui.painter(), tile.shrink(10.0), icon, GREEN);
+                    draw_icon(
+                        ui.painter(),
+                        tile.shrink(10.0),
+                        icon,
+                        if notice.kind == PopupKind::Timer {
+                            crate::timer::ORANGE
+                        } else {
+                            GREEN
+                        },
+                    );
                 }
                 paint_single_line(
                     ui,
@@ -2878,6 +2942,17 @@ impl Notch {
                     body_font(10.0),
                     MUTED,
                 );
+                if notice.kind == PopupKind::Timer {
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_center_size(
+                            r.right_center() - vec2(23.0, 0.0),
+                            vec2(15.0, 15.0),
+                        ),
+                        Icon::ChevronRight,
+                        MUTED,
+                    );
+                }
                 if let Some(level) = notice.level {
                     let bar =
                         Rect::from_min_size(r.min + vec2(69.0, 61.0), vec2(width - 87.0, 2.0));
@@ -3966,11 +4041,18 @@ impl Notch {
                         ui,
                         "Hide after",
                         &mut delay,
-                        2.0..=60.0,
+                        0.0..=60.0,
                         "s",
                         self.settings.auto_hide,
                     );
                     self.settings.hide_delay = delay.round() as u64;
+                    if self.settings.hide_delay == 0 {
+                        ui.label(
+                            RichText::new("Closes as soon as the pointer leaves")
+                                .size(12.0)
+                                .color(MUTED),
+                        );
+                    }
                     switch_row(
                         ui,
                         "Hide over fullscreen apps",
@@ -4050,14 +4132,48 @@ impl Notch {
     }
 
     fn search_ui(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(7.0);
-        let response = ui.add_sized(
-            vec2(ui.available_width(), 31.0),
-            egui::TextEdit::singleline(&mut self.query)
-                .hint_text("Search apps and local files")
-                .font(body_font(16.0))
-                .margin(vec2(9.0, 7.0)),
-        );
+        ui.add_space(4.0);
+        let response = egui::Frame::new()
+            .fill(SURFACE)
+            .corner_radius(9)
+            .inner_margin(8)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(22.0, 28.0), Sense::hover());
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_center_size(r.center(), vec2(17.0, 17.0)),
+                        Icon::Search,
+                        MUTED,
+                    );
+                    let response = ui.add_sized(
+                        vec2((ui.available_width() - 37.0).max(40.0), 28.0),
+                        egui::TextEdit::singleline(&mut self.query)
+                            .frame(false)
+                            .hint_text("Search apps and files")
+                            .font(body_font(15.0))
+                            .margin(vec2(2.0, 4.0)),
+                    );
+                    if ui
+                        .add_enabled(
+                            !self.query.is_empty(),
+                            egui::Button::new("×")
+                                .frame(false)
+                                .min_size(vec2(24.0, 26.0)),
+                        )
+                        .on_hover_text("Clear search")
+                        .clicked()
+                    {
+                        self.query.clear();
+                        response.request_focus();
+                        let _ = self.workers.search.send(String::new());
+                        self.result_index = 0;
+                    }
+                    response
+                })
+                .inner
+            })
+            .inner;
         if self.focus_search {
             response.request_focus();
             self.focus_search = false;
@@ -4066,6 +4182,8 @@ impl Notch {
             self.result_index = 0;
             let _ = self.workers.search.send(self.query.clone());
         }
+        let keyboard =
+            ui.input(|i| i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowUp));
         if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
             self.result_index = (self.result_index + 1).min(self.results.len().saturating_sub(1));
         }
@@ -4075,18 +4193,87 @@ impl Notch {
         let mut open = ui
             .input(|i| i.key_pressed(egui::Key::Enter))
             .then_some(self.result_index);
-        ui.add_space(5.0);
+        ui.add_space(8.0);
         egui::ScrollArea::vertical()
-            .max_height((self.body_height - 55.0).max(60.0))
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .max_height((self.body_height - 58.0).max(60.0))
+            .auto_shrink([false, true])
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
                 for (i, (name, path)) in self.results.iter().enumerate() {
-                    let response = ui.add_sized(
-                        vec2(ui.available_width(), 27.0),
-                        egui::Button::selectable(
-                            i == self.result_index,
-                            RichText::new(name).size(12.0),
-                        ),
+                    let (r, response) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 45.0), Sense::click());
+                    let selected = i == self.result_index;
+                    if selected || response.hovered() {
+                        ui.painter().rect_filled(
+                            r,
+                            7,
+                            if selected {
+                                Color32::from_gray(29)
+                            } else {
+                                SURFACE
+                            },
+                        );
+                    }
+                    let app = path.extension().is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case("lnk")
+                            || ext.eq_ignore_ascii_case("exe")
+                            || ext.eq_ignore_ascii_case("url")
+                    });
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_center_size(r.left_center() + vec2(20.0, 0.0), vec2(18.0, 18.0)),
+                        if app { Icon::Grid } else { Icon::File },
+                        MUTED,
                     );
+                    paint_single_line(
+                        ui,
+                        Rect::from_min_max(
+                            r.min + vec2(42.0, 5.0),
+                            r.right_top() + vec2(-45.0, 24.0),
+                        ),
+                        name,
+                        body_font(13.0),
+                        WHITE,
+                    );
+                    let detail = if app {
+                        "Application".into()
+                    } else {
+                        path.parent()
+                            .map_or_else(String::new, |p| p.display().to_string())
+                    };
+                    paint_single_line(
+                        ui,
+                        Rect::from_min_max(
+                            r.min + vec2(42.0, 25.0),
+                            r.right_bottom() - vec2(45.0, 3.0),
+                        ),
+                        &detail,
+                        body_font(10.0),
+                        MUTED,
+                    );
+                    if selected {
+                        let at = r.right_center() - vec2(18.0, 0.0);
+                        ui.painter().line_segment(
+                            [at + vec2(5.0, -5.0), at + vec2(5.0, 2.0)],
+                            Stroke::new(1.0_f32, MUTED),
+                        );
+                        ui.painter().line_segment(
+                            [at + vec2(5.0, 2.0), at - vec2(4.0, -2.0)],
+                            Stroke::new(1.0_f32, MUTED),
+                        );
+                        ui.painter().line_segment(
+                            [at - vec2(4.0, -2.0), at + vec2(0.0, -2.0)],
+                            Stroke::new(1.0_f32, MUTED),
+                        );
+                        ui.painter().line_segment(
+                            [at - vec2(4.0, -2.0), at + vec2(0.0, 6.0)],
+                            Stroke::new(1.0_f32, MUTED),
+                        );
+                        if keyboard {
+                            response.scroll_to_me(None);
+                        }
+                    }
                     if response.clicked() {
                         self.result_index = i;
                     }
@@ -4096,15 +4283,19 @@ impl Notch {
                     response.on_hover_text(path.display().to_string());
                 }
                 if self.results.is_empty() {
-                    ui.add_space(30.0);
-                    ui.label(
-                        RichText::new(if self.query.is_empty() {
-                            "Start typing to find an app."
-                        } else {
-                            "No matching names here."
-                        })
-                        .color(MUTED),
-                    );
+                    ui.add_space(20.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new(if self.query.is_empty() {
+                                "Find something"
+                            } else {
+                                "No results"
+                            })
+                            .font(heading(14.0))
+                            .color(MUTED),
+                        );
+                    });
+                    ui.add_space(20.0);
                 }
             });
         if let Some((name, path)) = open.and_then(|i| self.results.get(i)).cloned() {
@@ -4120,12 +4311,6 @@ impl Notch {
             }));
             self.island.collapse();
         }
-        ui.add_space(5.0);
-        ui.label(
-            RichText::new("Apps + local Desktop, Documents and Downloads · names only")
-                .size(12.0)
-                .color(MUTED),
-        );
     }
     fn app_volume_ui(&mut self, ui: &mut egui::Ui) {
         let audio = self.audio.clone();
@@ -4184,15 +4369,17 @@ impl Notch {
                 .color(MUTED),
             );
         });
-        let (detail, color) = if !self.volume_error.is_empty() {
-            (&*self.volume_error, Color32::from_rgb(240, 185, 130))
-        } else if pending {
-            ("Waiting for the app to confirm…", MUTED)
-        } else {
-            (hint, MUTED)
-        };
-        ui.add(egui::Label::new(RichText::new(detail).size(12.0).color(color)).truncate())
-            .on_hover_text(detail);
+        if !self.volume_error.is_empty() {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&self.volume_error)
+                        .size(12.0)
+                        .color(Color32::from_rgb(240, 185, 130)),
+                )
+                .truncate(),
+            )
+            .on_hover_text(&self.volume_error);
+        }
     }
 
     fn active_timer(&self) -> &crate::timer::Timer {
@@ -4473,7 +4660,12 @@ impl Notch {
                     .unwrap_or_default()
                     .scaling
                 };
-                let metrics = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"pixels_per_point":ctx.pixels_per_point(),"native_monitor_pixels_per_point":ctx.native_pixels_per_point(),"zoom_factor":ctx.zoom_factor(),"panel_width":self.settings.panel_width,"expanded_text_layer_scale":layer_scale("notch-expanded"),"compact_text_layer_scale":layer_scale("notch-compact"),"popup_text_layer_scale":layer_scale("activity-popup"),"minimum_text_points":12.0});
+                let clear_bounds =
+                    ctx.data(|d| d.get_temp::<[f32; 4]>(egui::Id::new("gallery-clear-bounds")));
+                let clear_inside = clear_bounds.map(|b| {
+                    self.rect.contains(pos2(b[0], b[1])) && self.rect.contains(pos2(b[2], b[3]))
+                });
+                let metrics = serde_json::json!({"gallery_clear_inside":clear_inside,"version":env!("CARGO_PKG_VERSION"),"pixels_per_point":ctx.pixels_per_point(),"native_monitor_pixels_per_point":ctx.native_pixels_per_point(),"zoom_factor":ctx.zoom_factor(),"panel_width":self.settings.panel_width,"expanded_text_layer_scale":layer_scale("notch-expanded"),"compact_text_layer_scale":layer_scale("notch-compact"),"popup_text_layer_scale":layer_scale("activity-popup"),"minimum_text_points":12.0});
                 let _ = std::fs::write(
                     directory.join("render-info.json"),
                     serde_json::to_vec_pretty(&metrics).unwrap(),
@@ -5025,9 +5217,29 @@ impl eframe::App for Notch {
         } else {
             20.0
         };
-        let home_media = self.settings.home_widgets().contains(&HomeWidget::Media);
+        let home_media = !self.settings.home_layout.spatial()
+            && self.settings.home_widgets().contains(&HomeWidget::Media);
         let natural_height = if self.tab == Tab::Media {
             self.home_height()
+        } else if self.tab == Tab::Search {
+            140.0 + self.results.len().min(7) as f32 * 48.0
+        } else if matches!(self.tab, Tab::Images | Tab::Files) {
+            let count = if self.tab == Tab::Images {
+                self.history.images.len()
+            } else {
+                self.history.shelf.len()
+            };
+            let columns = ((self.settings.panel_width as f32 - 28.0 + 8.0) / 92.0)
+                .floor()
+                .max(1.0) as usize;
+            let rows = count.div_ceil(columns).clamp(1, 3);
+            150.0
+                + rows as f32 * if self.tab == Tab::Images { 88.0 } else { 107.0 }
+                + if self.confirm_clear.is_some() {
+                    34.0
+                } else {
+                    0.0
+                }
         } else if self.tab == Tab::Settings && self.settings_section == SettingsSection::Home {
             606.0
         } else if self.tab == Tab::Settings && self.settings_section == SettingsSection::Layout {
@@ -5050,14 +5262,7 @@ impl eframe::App for Notch {
             } else {
                 panel_height(self.tab)
             }
-        } + status_space
-            + if (self.tab == Tab::Images && self.history.images.len() > 5)
-                || (self.tab == Tab::Files && self.history.shelf.len() > 5)
-            {
-                68.0
-            } else {
-                0.0
-            };
+        } + status_space;
         let layout = NotchLayout::new(&self.settings, natural_height, screen);
         let canvas = vec2(layout.viewport[0], layout.viewport[1]);
         let desired_position = pos2(desired_position[0], desired_position[1]);
@@ -5066,7 +5271,7 @@ impl eframe::App for Notch {
             || self.position.distance(desired_position) > 0.25;
         let center = canvas.x * 0.5;
         let footer_space = if self.tab == Tab::Media && home_media {
-            58.0
+            36.0
         } else {
             0.0
         };
@@ -5174,6 +5379,7 @@ impl eframe::App for Notch {
                     self.island.reveal();
                 }
                 if !resizing && !popup_active {
+                    self.island.instant_leave = self.settings.hide_delay == 0;
                     self.island.update(now, hovered, busy);
                 }
             } else {
@@ -5345,6 +5551,9 @@ impl eframe::App for Notch {
                         ui.scope(|ui| {
                             ui.multiply_opacity(self.tab_opacity.value.clamp(0.0, 1.0));
                             egui::ScrollArea::vertical()
+                                .scroll_bar_visibility(
+                                    egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                                )
                                 .id_salt((
                                     "body-scroll",
                                     self.tab as u8,
@@ -6388,6 +6597,35 @@ fn draw_icon(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             line((10., 22.), (19., 9.));
             line((19., 9.), (13., 9.));
             line((13., 9.), (13., 2.));
+        }
+        Icon::Lock => {
+            p.rect_stroke(
+                Rect::from_min_max(point(5., 10.), point(19., 22.)),
+                3,
+                stroke,
+                StrokeKind::Inside,
+            );
+            p.rect_stroke(
+                Rect::from_min_max(point(8., 2.), point(16., 15.)),
+                4,
+                stroke,
+                StrokeKind::Inside,
+            );
+            line((12., 14.), (12., 18.));
+        }
+        Icon::Mic => {
+            p.rect_stroke(
+                Rect::from_min_max(point(8., 2.), point(16., 16.)),
+                4,
+                stroke,
+                StrokeKind::Inside,
+            );
+            line((5., 11.), (5., 16.));
+            line((5., 16.), (8., 20.));
+            line((8., 20.), (16., 20.));
+            line((16., 20.), (19., 16.));
+            line((19., 16.), (19., 11.));
+            line((12., 20.), (12., 23.));
         }
         Icon::Home => {
             line((3., 11.), (12., 3.));

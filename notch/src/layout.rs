@@ -10,7 +10,7 @@ pub struct NotchLayout {
 impl NotchLayout {
     /// Keep the native OpenGL surface and pointer origin fixed while the visible shell changes.
     pub fn viewport(screen: [f32; 2]) -> [f32; 2] {
-        let width = 900.0_f32.min((screen[0] - 24.0).max(1.0));
+        let width = 1400.0_f32.min((screen[0] - 24.0).max(1.0));
         let height = 700.0_f32.min((screen[1] - 28.0).max(1.0));
         [width + 20.0, height + 28.0]
     }

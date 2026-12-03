@@ -76,7 +76,7 @@ impl Drag {
         };
         let (min_w, max_w, min_h, max_h) = match self.target {
             Target::Compact => (180.0_f32, 420.0_f32, 28.0_f32, 72.0_f32),
-            Target::Panel => (480.0, 900.0, 220.0, 700.0),
+            Target::Panel => (480.0, 1400.0, 220.0, 700.0),
         };
         let max_w = max_w.min((screen[0] - 24.0).max(1.0));
         let max_h = max_h.min((screen[1] - 28.0).max(1.0));

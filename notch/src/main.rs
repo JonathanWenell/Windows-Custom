@@ -8,6 +8,7 @@ mod app_audio;
 mod audio_match;
 mod clock;
 mod controls;
+mod home_board;
 mod home_editor;
 mod hotkeys;
 mod image_clipboard;

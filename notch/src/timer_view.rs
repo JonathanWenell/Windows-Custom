@@ -38,9 +38,9 @@ impl Default for Page {
 impl Page {
     pub fn height(&self) -> f32 {
         if self.custom_open && self.mode == Mode::Timer {
-            254.0
+            224.0
         } else {
-            204.0
+            174.0
         }
     }
 }
@@ -320,15 +320,9 @@ pub fn show(
     local: chrono::DateTime<chrono::Local>,
 ) -> bool {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), page.height()), Sense::hover());
-    ui.painter().text(
-        r.min + vec2(0.0, 14.0),
-        Align2::LEFT_CENTER,
-        "Timer",
-        FontId::proportional(17.0),
-        TEXT,
-    );
+    let r = Rect::from_min_size(r.min - vec2(0.0, 30.0), r.size() + vec2(0.0, 30.0));
     let mut changed = false;
-    let menu = Rect::from_min_size(pos2(r.right() - 30.0, r.top()), vec2(30.0, 30.0));
+    let menu = Rect::from_min_size(r.min + vec2(235.0, 46.0), vec2(30.0, 30.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(menu), |ui| {
         ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
         ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
@@ -819,20 +813,20 @@ mod page_interaction_tests {
         let mut page = Page::default();
         let mut time = 0.0;
         frame(&ctx, &mut timer, &mut page, time, vec![]);
-        click(&ctx, &mut timer, &mut page, &mut time, pos2(558.0, 64.0));
+        click(&ctx, &mut timer, &mut page, &mut time, pos2(558.0, 34.0));
         assert!(timer.end.is_some());
-        click(&ctx, &mut timer, &mut page, &mut time, pos2(193.0, 67.5));
+        click(&ctx, &mut timer, &mut page, &mut time, pos2(193.0, 37.5));
         assert!(page.mode == Mode::Stopwatch);
         assert!(timer.end.is_some());
-        click(&ctx, &mut timer, &mut page, &mut time, pos2(558.0, 64.0));
+        click(&ctx, &mut timer, &mut page, &mut time, pos2(558.0, 34.0));
         assert!(page.stopwatch.running());
-        click(&ctx, &mut timer, &mut page, &mut time, pos2(558.0, 64.0));
+        click(&ctx, &mut timer, &mut page, &mut time, pos2(558.0, 34.0));
         assert!(!page.stopwatch.running());
-        click(&ctx, &mut timer, &mut page, &mut time, pos2(28.0, 196.0));
+        click(&ctx, &mut timer, &mut page, &mut time, pos2(28.0, 166.0));
         assert!(page.stopwatch.elapsed(Instant::now()).is_zero());
-        click(&ctx, &mut timer, &mut page, &mut time, pos2(104.0, 67.5));
+        click(&ctx, &mut timer, &mut page, &mut time, pos2(104.0, 37.5));
         assert!(page.mode == Mode::Pomodoro);
-        click(&ctx, &mut timer, &mut page, &mut time, pos2(558.0, 64.0));
+        click(&ctx, &mut timer, &mut page, &mut time, pos2(558.0, 34.0));
         assert!(page.pomodoro.end.is_some());
         assert!(timer.end.is_some());
     }
@@ -844,11 +838,11 @@ mod page_interaction_tests {
         page.mode = Mode::Pomodoro;
         let mut time = 0.0;
         frame(&ctx, &mut timer, &mut page, time, vec![]);
-        click(&ctx, &mut timer, &mut page, &mut time, pos2(178.0, 196.0));
+        click(&ctx, &mut timer, &mut page, &mut time, pos2(178.0, 166.0));
         assert!(page.break_time);
         assert_eq!(page.pomodoro.length.as_secs(), 300);
         assert!(page.pomodoro.end.is_none());
-        click(&ctx, &mut timer, &mut page, &mut time, pos2(62.0, 196.0));
+        click(&ctx, &mut timer, &mut page, &mut time, pos2(62.0, 166.0));
         assert!(!page.break_time);
         assert_eq!(page.pomodoro.length.as_secs(), 1500);
         assert!(page.pomodoro.end.is_none());
@@ -862,7 +856,7 @@ mod page_interaction_tests {
         page.pomodoro.left = Duration::ZERO;
         let mut time = 0.0;
         frame(&ctx, &mut timer, &mut page, time, vec![]);
-        click(&ctx, &mut timer, &mut page, &mut time, pos2(558.0, 64.0));
+        click(&ctx, &mut timer, &mut page, &mut time, pos2(558.0, 34.0));
         assert!(page.break_time);
         assert_eq!(page.pomodoro.length.as_secs(), 300);
         assert!(page.pomodoro.end.is_some());
