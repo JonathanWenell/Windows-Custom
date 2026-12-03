@@ -5134,7 +5134,7 @@ impl eframe::App for Notch {
             self.popup_display = None;
         }
         let busy = resizing
-            || (self.tab == Tab::Ai && (self.ai.busy() || ctx.wants_keyboard_input()))
+            || ai_interaction_busy(ctx, self.tab == Tab::Ai, self.ai.busy())
             || self.sleep.pending()
             || self.sleep_feedback.is_some()
             || self.startup_pending
@@ -5710,6 +5710,42 @@ fn body_font(size: f32) -> FontId {
 }
 fn heading(size: f32) -> FontId {
     FontId::new(size.max(12.0), egui::FontFamily::Name("semibold".into()))
+}
+fn ai_interaction_busy(ctx: &egui::Context, ai_tab: bool, working: bool) -> bool {
+    ai_tab && (working || (ctx.input(|i| i.focused) && ctx.wants_keyboard_input()))
+}
+#[cfg(test)]
+mod ai_focus_tests {
+    use super::*;
+    #[test]
+    fn leaving_the_native_window_releases_the_island_even_when_the_draft_keeps_widget_focus() {
+        let ctx = egui::Context::default();
+        let mut draft = "Keep this draft".to_owned();
+        let mut island = Island::new();
+        island.open(0.0);
+        for focused in [true, false] {
+            let _ = ctx.run(
+                egui::RawInput {
+                    focused,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.text_edit_singleline(&mut draft).request_focus();
+                    });
+                },
+            );
+            assert!(ctx.wants_keyboard_input());
+            let busy = ai_interaction_busy(&ctx, true, false);
+            assert_eq!(busy, focused);
+            island.update(1.0, false, busy);
+            island.update(1.7, false, busy);
+            assert_eq!(island.expanded, focused);
+        }
+        assert_eq!(draft, "Keep this draft");
+        assert!(ai_interaction_busy(&ctx, true, true));
+        assert!(!ai_interaction_busy(&ctx, false, true));
+    }
 }
 fn compact_controls_area(r: Rect, settings: &Settings, awake: bool) -> Rect {
     let count = [

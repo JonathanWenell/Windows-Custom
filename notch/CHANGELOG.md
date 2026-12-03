@@ -1,3 +1,7 @@
+0.28.1 · Focus handoff
+
+The AI draft keeps its text when you switch apps, while releasing the notch so normal collapse and idle hiding work again. An in-progress reply can still keep the panel open. A native egui focus-loss regression test covers the handoff.
+
 0.28.0 · Your island, your controls
 
 Track-change popups are off, including for existing installations. Other popup types stay optional.

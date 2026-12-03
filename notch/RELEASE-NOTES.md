@@ -1,5 +1,7 @@
 Windows Custom starts with Notch, a native Rust desktop companion for Windows 10/11 x64.
 
+0.28.1 fixes focus handoff: switching from the AI draft to another app now lets the notch collapse and hide normally, without losing the draft.
+
 - Track-change popups are off, including when upgrading an existing copy.
 - Optional click-to-expand. Hover can still reveal a hidden compact notch.
 - Customize the small island's title, artwork, playback buttons, clock and battery in Settings > Island.

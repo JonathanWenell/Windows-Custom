@@ -1,4 +1,4 @@
-WINDOWS CUSTOM · NOTCH 0.28 — Rust desktop companion for Windows
+WINDOWS CUSTOM · NOTCH 0.28.1 — Rust desktop companion for Windows
 
 RUN
 Double-click Run.cmd. It opens the current build, refreshes the stable Notch.exe
@@ -9,6 +9,9 @@ You can also use the per-user Windows installer and its Start menu shortcut.
 No .NET runtime, browser, web server or account is required to run Notch.
 
 WHAT'S NEW
+0.28.1 fixes AI focus handoff: switching to another app keeps the draft but lets
+the notch collapse and hide normally. Replies in progress can still keep it open.
+
 0.28 turns track-change popups off, including for existing copies. Other notices
 remain optional. Settings > Behaviour adds Click to expand; hover still reveals
 a hidden compact notch. Settings > Island lets you choose the title, artwork,
