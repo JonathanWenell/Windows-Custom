@@ -1,4 +1,4 @@
-WINDOWS CUSTOM · NOTCH 0.29.0 — Rust desktop companion for Windows
+WINDOWS CUSTOM · NOTCH 0.30.0 — Rust desktop companion for Windows
 
 RUN
 Double-click Run.cmd. It opens the current build, refreshes the stable Notch.exe
@@ -9,6 +9,13 @@ You can also use the per-user Windows installer and its Start menu shortcut.
 No .NET runtime, browser, web server or account is required to run Notch.
 
 WHAT'S NEW
+0.30 adds the connected AI Overview: limits, model usage, an activity grid and
+reported reset credits. ChatGPT's bundled Codex engine can be detected from Windows
+app packages without a terminal PATH. Existing sign-in is checked and reused.
+AI checks the selected connection once on opening; later refreshes are manual.
+Each provider keeps its own models and conversation. No prompt, sign-in or reset
+is started automatically. See AI.md for setup and data sources.
+
 0.29 adds Wide and Board presets in Settings > Home. Drag grips to move blocks
 across preset spaces; each preset keeps its own positions. Visibility controls
 stay separate. Escape cancels a drag. Drag the notch edges to resize it, up to

@@ -10,7 +10,7 @@ Music controls, a clipboard history, saved screenshots and pictures, a file shel
 
 - **Your island:** optional track title, artwork, previous/play-pause/next, battery and clock. The expanded header's clock and battery are separate choices.
 - **Your layout:** choose Cards, Stack, Wide or Board in Settings > Home. Move blocks across preset spaces with grip-only dragging; each spatial preset remembers its positions. All Tools keeps every page reachable when the quick-access row fills up.
-- **AI:** one panel for Chat, Usage and Connections. Choose Codex, Claude Code, OpenRouter, Ollama or a local OpenAI-compatible server. Use your own account, key or local model. Reported usage is labelled; unavailable limits are not guessed.
+- **AI:** a provider-aware Overview, Chat and Connection panel. Choose Codex, Claude Code, OpenRouter, Ollama or a local OpenAI-compatible server. Use your own account, key or local model. ChatGPT’s bundled Codex engine is detected from Windows packages. Live limits, daily activity and reset-credit availability appear when reported; unavailable data is not guessed.
 - **Quiet by default:** track-change popups are off. Other activity notices are optional. Set the hide delay to 0 seconds for immediate closing on pointer leave.
 - **Local essentials:** history is protected with Windows DPAPI. Saved images, file references and settings stay on the PC. AI connections are optional and receive only messages you send.
 - **Utilities:** Keep awake, microphone mute, capture/snip, Windows lock and Lock & screen off. The last action keeps the PC running; it does not call suspend or shutdown.

@@ -1,3 +1,11 @@
+0.30.0 · Connected AI
+
+AI opens with a provider-aware Overview: live limit windows where supported, model usage from Notch, a daily activity grid and reset-credit availability when reported. ChatGPT uses its Codex engine; desktop Windows packages, per-user installs and current npm layouts are detected without relying on a terminal's PATH. Sign-in is checked, rather than inferred from the presence of an executable.
+
+The selected connection is checked once when AI is opened or that provider is first selected. Later refreshes are manual. No model prompt, account sign-in or reset consumption happens automatically. A compatible engine can read account state, models, limits and daily usage through read-only RPC; older engines fall back to a local sign-in check and clearly labelled historical limit snapshots.
+
+Each provider keeps its own model list, chat and usage. Switching providers clears transient key text and stale connection messages. Advanced connection settings include an executable picker. The chat model picker uses the connected provider's model list. Local chat requires a selected model and keeps the draft if one is missing.
+
 0.29.0 · Room to arrange
 
 Settings > Home adds Wide and Board presets alongside Cards and Stack. Drag a grip to swap blocks into spaces across the panel, including the music block. Each spatial preset remembers its arrangement; visibility switches remain separate from dragging. Neighbours move live, Escape restores the original arrangement, and saving waits until release. Expanded width can be dragged up to 1400 logical pixels, within the monitor.

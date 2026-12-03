@@ -125,6 +125,7 @@ pub fn parse_codex(value: &Value) -> Option<Account> {
         source: "Last reported by local Codex activity · not a live account poll".into(),
         limits: result,
         observed,
+        ..Default::default()
     })
 }
 

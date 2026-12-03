@@ -1,12 +1,13 @@
-Windows Custom · Notch 0.29.0 for Windows 10/11 x64.
+Windows Custom · Notch 0.30.0 for Windows 10/11 x64.
 
-- Wide and Board Home layouts, with movable blocks in preset spaces. Arrange them in Settings > Home by dragging their grips. Each preset remembers its positions; Escape cancels a drag.
-- Drag the expanded notch wider, up to 1400 logical pixels within your monitor.
-- Set Behaviour > Hide after to 0 s for immediate closing when the pointer leaves.
-- Responsive image gallery with unclipped Clear controls and filename tooltips.
-- Less repeated text, hidden scrollbars, a shorter timer page and a quieter completion notice.
-- Search results now show file locations and fit the number of results.
+- A quieter AI Overview with provider-specific limits, model usage, daily activity and reported reset credits.
+- ChatGPT's bundled Codex engine is detected from Windows app packages, even when Notch is opened from Explorer. Current npm and per-user installations are supported too.
+- Existing sign-in is checked and reused. Compatible engines supply live account limits, daily token activity and models through read-only account requests.
+- Each provider keeps its own model list, conversation and usage. Use ChatGPT, Claude Code, OpenRouter, Ollama or a local OpenAI-compatible server.
+- Cleaner connection status, an executable picker and a connected-model selector in Chat.
 
-Use Setup.exe, or extract Portable.zip and open the top-level Notch.exe. Quit an older running copy from the tray before switching copies. Existing layouts and history are preserved. AI remains optional; see AI.md for setup.
+The selected connection is checked once on opening AI; later refreshes are manual. No automatic prompts, sign-in or reset-credit consumption. Unsupported data stays unavailable rather than being estimated. Aggregate Notch usage is kept only for this run; conversations stay in memory.
 
-Validation uses automated tests and native app-owned previews, including small widths and display scaling. Physical power actions, paid provider generation and installation on a separate Windows profile were not exercised. This remains an early unsigned release; automatic update installation is disabled.
+Use Setup.exe, or extract Portable.zip and open the top-level Notch.exe. Quit an older running copy from the tray before switching copies. This remains an early unsigned release with manual updates.
+
+Validation covers automated tests, native previews and a read-only connection check using the installed desktop engine without a terminal PATH. Paid generation, reset redemption, provider sign-in and fresh-profile installer execution were not performed.

@@ -216,6 +216,7 @@ pub fn account(prefs: &Preferences, root: &Path, sink: &Sink) -> Result<(), Stri
         sink.send(Event::Models(models));
         sink.send(Event::Account(Account {
             status: "Local server connected".into(),
+            ready: Some(true),
             source: "Live model list · no subscription quota".into(),
             observed: Some(chrono::Utc::now().timestamp()),
             ..Default::default()
@@ -250,6 +251,7 @@ fn openrouter_account(value: &Value) -> Result<Account, String> {
     };
     Ok(Account {
         status: "OpenRouter connected".into(),
+        ready: Some(true),
         source: "Live OpenRouter key / effective budget".into(),
         observed: Some(chrono::Utc::now().timestamp()),
         limits: vec![Limit {
@@ -264,6 +266,7 @@ fn openrouter_account(value: &Value) -> Result<Account, String> {
             total,
             ..Default::default()
         }],
+        ..Default::default()
     })
 }
 

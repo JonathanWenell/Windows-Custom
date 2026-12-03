@@ -1,77 +1,169 @@
 use crate::ai::*;
+use crate::ai_dashboard::{card, provider_mark, show as overview};
 use egui::{self, Color32, RichText, vec2};
 const MUTED: Color32 = Color32::from_rgb(170, 170, 176);
 const SURFACE: Color32 = Color32::from_rgb(19, 19, 21);
 fn note(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.label(RichText::new(text).size(12.0).color(MUTED));
 }
-fn rule(ui: &mut egui::Ui) {
-    ui.add_space(7.0);
-    ui.separator();
-    ui.add_space(7.0);
-}
-
 pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
+    let start = ui.cursor().min.y;
+    if !preview
+        && !panel.busy()
+        && !panel.checked[prefs.provider.index()]
+        && (prefs.provider != Provider::OpenRouter || panel.key_saved)
+    {
+        panel.refresh(prefs, ui.ctx().clone());
+    }
+    let old_provider = prefs.provider;
     let widgets = &mut ui.visuals_mut().widgets;
     widgets.inactive.corner_radius = egui::CornerRadius::same(8);
     widgets.hovered.corner_radius = egui::CornerRadius::same(8);
     widgets.active.corner_radius = egui::CornerRadius::same(8);
-    ui.add_space(10.0);
+    ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new("AI").size(19.0).strong());
-        ui.add_space(8.0);
+        provider_mark(ui, prefs.provider, 28.0);
         ui.add_enabled_ui(!panel.busy(), |ui| {
             egui::ComboBox::from_id_salt("ai-provider")
                 .selected_text(prefs.provider.label())
                 .width(150.0)
                 .show_ui(ui, |ui| {
-                    for provider in Provider::ALL {
-                        ui.selectable_value(&mut prefs.provider, provider, provider.label());
+                    for p in Provider::ALL {
+                        ui.selectable_value(&mut prefs.provider, p, p.label());
                     }
                 });
         });
-        if panel.busy() {
-            ui.spinner();
-        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if panel.busy() {
+                ui.spinner();
+            } else {
+                let session = &panel.conversations[prefs.provider.index()];
+                let (label, color) = if !session.error.is_empty() {
+                    ("Needs attention", Color32::from_rgb(207, 163, 105))
+                } else {
+                    match session.account.ready {
+                        Some(true) => ("Connected", Color32::from_rgb(143, 195, 161)),
+                        Some(false) => ("Sign in", MUTED),
+                        None => ("Not checked", MUTED),
+                    }
+                };
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new(label).size(11.0).color(color))
+                            .frame(false),
+                    )
+                    .on_hover_text(&session.account.status)
+                    .clicked()
+                {
+                    panel.page = Page::Connections;
+                }
+            }
+        });
     });
-    ui.add_space(9.0);
+    if old_provider != prefs.provider {
+        panel.provider_changed();
+    }
+    ui.add_space(8.0);
     ui.horizontal(|ui| {
         for (page, label) in [
             (Page::Chat, "Chat"),
-            (Page::Usage, "Usage"),
-            (Page::Connections, "Connections"),
+            (Page::Usage, "Overview"),
+            (Page::Connections, "Connection"),
         ] {
             ui.selectable_value(&mut panel.page, page, label);
         }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if panel.page != Page::Chat
+                && ui
+                    .add_enabled(
+                        !panel.busy(),
+                        egui::Button::new("Refresh").small().frame(false),
+                    )
+                    .on_hover_text("Read account details; no model request")
+                    .clicked()
+                && !preview
+            {
+                panel.refresh(prefs, ui.ctx().clone());
+            }
+        });
     });
-    rule(ui);
+    ui.add_space(12.0);
     match panel.page {
         Page::Chat => chat(ui, panel, prefs, preview),
         Page::Usage => usage(ui, panel, prefs, preview),
         Page::Connections => connections(ui, panel, prefs, preview),
     }
+    let height = (ui.cursor().min.y - start + 84.0).clamp(240.0, 700.0);
+    let id = egui::Id::new((
+        "ai-natural-height",
+        prefs.provider.index(),
+        panel.page as u8,
+    ));
+    let previous = ui.ctx().data(|d| d.get_temp::<f32>(id));
+    ui.ctx().data_mut(|d| d.insert_temp(id, height));
+    if previous.is_none_or(|old| (old - height).abs() > 1.0) {
+        ui.ctx().request_repaint();
+    }
 }
-fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &Preferences, preview: bool) {
+pub fn height(ctx: &egui::Context, prefs: &Preferences, page: Page) -> f32 {
+    ctx.data(|d| {
+        d.get_temp::<f32>(egui::Id::new((
+            "ai-natural-height",
+            prefs.provider.index(),
+            page as u8,
+        )))
+    })
+    .unwrap_or(600.0)
+}
+fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
     let index = prefs.provider.index();
     ui.horizontal(|ui| {
-        note(
-            ui,
-            if prefs.model().is_empty() {
-                "Provider's default model"
+        if !panel.conversations[index].models.is_empty() {
+            let models = panel.conversations[index].models.clone();
+            let selected = if prefs.model().is_empty() {
+                "Provider default"
             } else {
                 prefs.model()
-            },
-        );
+            }
+            .to_owned();
+            ui.add_enabled_ui(!panel.busy(), |ui| {
+                egui::ComboBox::from_id_salt("chat-model")
+                    .selected_text(selected)
+                    .width(180.0)
+                    .show_ui(ui, |ui| {
+                        let model = match prefs.provider {
+                            Provider::Codex => &mut prefs.codex_model,
+                            Provider::Claude => &mut prefs.claude_model,
+                            Provider::OpenRouter => &mut prefs.openrouter_model,
+                            Provider::Local => &mut prefs.local_model,
+                        };
+                        if prefs.provider != Provider::Local {
+                            ui.selectable_value(model, String::new(), "Provider default");
+                        }
+                        for name in models {
+                            ui.selectable_value(model, name.clone(), name);
+                        }
+                    });
+            });
+        } else {
+            note(
+                ui,
+                if prefs.model().is_empty() {
+                    "Provider's default model"
+                } else {
+                    prefs.model()
+                },
+            );
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .add_enabled(!panel.busy(), egui::Button::new("New chat").small())
                 .clicked()
             {
-                let account = std::mem::take(&mut panel.conversations[index].account);
-                panel.conversations[index] = Conversation {
-                    account,
-                    ..Default::default()
-                };
+                panel.conversations[index].messages.clear();
+                panel.conversations[index].draft.clear();
+                panel.conversations[index].usage = Usage::default();
+                panel.conversations[index].error.clear();
                 panel.focus_draft = true;
             }
         });
@@ -80,14 +172,16 @@ fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &Preferences, preview: bool
     egui::ScrollArea::vertical()
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .id_salt(("ai-messages", index))
-        .max_height(280.0)
-        .min_scrolled_height(190.0)
+        .max_height(250.0)
+        .min_scrolled_height(200.0)
         .auto_shrink([false, false])
         .stick_to_bottom(true)
         .show(ui, |ui| {
             if panel.conversations[index].messages.is_empty() {
                 ui.add_space(25.0);
-                ui.label(RichText::new("Start a conversation").size(18.0).strong());
+                provider_mark(ui, prefs.provider, 36.0);
+                ui.add_space(10.0);
+                ui.label(RichText::new("What’s on your mind?").size(21.0).strong());
                 note(
                     ui,
                     format!(
@@ -96,7 +190,9 @@ fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &Preferences, preview: bool
                     ),
                 );
                 ui.add_space(10.0);
-                if ui.button("Set up a connection").clicked() {
+                if panel.conversations[index].account.ready != Some(true)
+                    && ui.button("Connect your account").clicked()
+                {
                     panel.page = Page::Connections;
                 }
                 ui.add_space(23.0);
@@ -199,153 +295,62 @@ fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &Preferences, preview: bool
         if prefs.provider == Provider::Local {
             "Sent only to your local model. Chats stay in memory until you quit."
         } else {
-            "Messages go only to the provider you choose. Chats stay in memory until you quit."
+            "Chats stay on this device until sent to the selected provider."
         },
     );
 }
-fn usage(ui: &mut egui::Ui, panel: &mut Panel, prefs: &Preferences, preview: bool) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Usage & limits").size(16.0).strong());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add_enabled(!panel.busy(), egui::Button::new("Refresh"))
-                .clicked()
-                && !preview
-            {
-                panel.refresh(prefs, ui.ctx().clone());
-            }
-        });
-    });
-    let session = &panel.conversations[prefs.provider.index()];
-    ui.add_space(10.0);
-    let account = &session.account;
-    if account.status.is_empty() {
-        note(ui, "Refresh to check this provider. Limits aren't guessed.");
-    } else {
-        ui.label(RichText::new(&account.status).size(13.0).strong());
-        note(ui, &account.source);
-    }
-    if let Some(time) = account.observed {
-        let age = chrono::Utc::now().timestamp().saturating_sub(time).max(0);
-        note(
-            ui,
-            if age < 60 {
-                "Observed just now".into()
-            } else {
-                format!("Observed {} minutes ago", age / 60)
-            },
-        );
-    }
-    for limit in &account.limits {
-        ui.add_space(12.0);
-        ui.label(RichText::new(&limit.label).size(13.0));
-        let expired = limit
-            .resets
-            .is_some_and(|t| t <= chrono::Utc::now().timestamp());
-        if expired {
-            note(
-                ui,
-                "This snapshot's reset time has passed. Refresh after provider activity.",
-            );
-        } else if let Some(used) = limit.used {
-            ui.add(
-                egui::ProgressBar::new((used / 100.0).clamp(0.0, 1.0))
-                    .text(format!("{used:.0}% used"))
-                    .fill(Color32::from_rgb(172, 181, 199)),
-            );
-        }
-        if let Some(remaining) = limit.remaining {
-            note(
-                ui,
-                format!(
-                    "${remaining:.2} remaining{}",
-                    limit
-                        .total
-                        .map(|t| format!(" of ${t:.2}"))
-                        .unwrap_or_default()
-                ),
-            );
-        } else if limit.total.is_none() && limit.used.is_none() {
-            note(
-                ui,
-                "No key spending cap was returned. This doesn't mean unlimited account credits.",
-            );
-        }
-        if let Some(reset) = limit
-            .resets
-            .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-        {
-            note(
-                ui,
-                format!(
-                    "Resets {}",
-                    reset.with_timezone(&chrono::Local).format("%a %H:%M")
-                ),
-            );
-        }
-    }
-    if account.limits.is_empty() {
-        ui.add_space(10.0);
-        note(
-            ui,
-            if prefs.provider == Provider::Local {
-                "Local models have no subscription quota. Tokens below are reported by your server."
-            } else {
-                "No plan-limit data is available from this connection yet."
-            },
-        );
-    }
-    rule(ui);
-    ui.label(RichText::new("This chat").size(13.0).strong());
-    egui::Grid::new("ai-token-counts")
-        .num_columns(2)
-        .spacing(vec2(35.0, 8.0))
-        .show(ui, |ui| {
-            note(ui, "Input tokens");
-            ui.label(session.usage.input.to_string());
-            ui.end_row();
-            note(ui, "Output tokens");
-            ui.label(session.usage.output.to_string());
-            ui.end_row();
-            note(ui, "Cached tokens");
-            ui.label(session.usage.cached.to_string());
-            ui.end_row();
-            note(ui, "Reported API value");
-            ui.label(
-                session
-                    .usage
-                    .cost
-                    .map(|c| format!("${c:.4}"))
-                    .unwrap_or_else(|| "Not reported".into()),
-            );
-            ui.end_row();
-        });
-    ui.add_space(10.0);
-    note(
-        ui,
-        "Token counts come from provider responses. API value isn't your subscription bill.",
-    );
-    if !session.error.is_empty() {
-        note(ui, &session.error);
+fn usage(ui: &mut egui::Ui, panel: &mut Panel, prefs: &Preferences, _preview: bool) {
+    if overview(ui, &panel.conversations[prefs.provider.index()], prefs) {
+        panel.page = Page::Connections;
     }
 }
 fn connections(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
-    ui.label(
-        RichText::new(format!("Connect {}", prefs.provider.label()))
-            .size(16.0)
-            .strong(),
-    );
-    ui.add_space(8.0);
+    let account = &panel.conversations[prefs.provider.index()].account;
+    card(ui, |ui| {
+        ui.horizontal(|ui| {
+            provider_mark(ui, prefs.provider, 32.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new(prefs.provider.label()).size(16.0).strong());
+                note(
+                    ui,
+                    if account.status.is_empty() {
+                        "Choose how to connect"
+                    } else {
+                        &account.status
+                    },
+                );
+            });
+        });
+        if !account.engine.is_empty() {
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(RichText::new(&account.engine).size(11.0).color(MUTED)).truncate(),
+            )
+            .on_hover_text(&account.engine);
+        }
+    });
+    ui.add_space(12.0);
     match prefs.provider {
         Provider::Codex | Provider::Claude => {
             note(
                 ui,
-                "Uses the provider's installed command-line app and its own account sign-in. Notch doesn't collect your password.",
+                if prefs.provider == Provider::Codex {
+                    "Uses the Codex engine bundled with ChatGPT, or your installed Codex CLI. Existing sign-in can be reused."
+                } else {
+                    "Uses your Claude Code installation and its existing sign-in."
+                },
             );
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(!panel.busy(), egui::Button::new("Sign in…"))
+                    .add_enabled(
+                        !panel.busy(),
+                        egui::Button::new(if prefs.provider == Provider::Codex {
+                            "Sign in with ChatGPT…"
+                        } else {
+                            "Sign in with Claude…"
+                        }),
+                    )
                     .clicked()
                     && !preview
                 {
@@ -383,26 +388,17 @@ fn connections(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, pr
                 &mut prefs.claude_model
             };
             ui.text_edit_singleline(model);
-            ui.add_space(10.0);
-            note(
-                ui,
-                "Executable path (optional, if automatic detection can't find it)",
-            );
-            let path = if prefs.provider == Provider::Codex {
-                &mut prefs.codex_path
-            } else {
-                &mut prefs.claude_path
-            };
-            ui.add(
-                egui::TextEdit::singleline(path)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Automatic"),
-            );
-            ui.add_space(10.0);
-            note(
-                ui,
-                "Uses a read-only workspace, with command, image and MCP integrations disabled. Provider sign-in stays under your control.",
-            );
+            ui.add_space(12.0);
+            egui::CollapsingHeader::new("Advanced connection").show(ui,|ui|{
+                note(ui,"Engine executable");
+                let path=if prefs.provider==Provider::Codex {&mut prefs.codex_path}else{&mut prefs.claude_path};
+                ui.add(egui::TextEdit::singleline(path).desired_width(f32::INFINITY).hint_text("Automatic detection"));
+                ui.horizontal(|ui|{
+                    if ui.button("Browse…").clicked()&&!preview {if let Some(file)=rfd::FileDialog::new().add_filter("Provider engine",&["exe"]).pick_file(){*path=file.display().to_string();}}
+                    if ui.button("Use automatic").clicked(){path.clear();}
+                });
+                note(ui,"Desktop packages, per-user installs and npm engines are checked. Choose codex.exe, not the desktop app launcher.");
+            });
         }
         Provider::OpenRouter => {
             note(
@@ -483,11 +479,14 @@ fn connections(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, pr
             ui.add_space(8.0);
             note(ui, "Model");
             ui.text_edit_singleline(&mut prefs.local_model);
-            if !panel.models.is_empty() {
+            if !panel.conversations[prefs.provider.index()]
+                .models
+                .is_empty()
+            {
                 egui::ComboBox::from_id_salt("local-models")
                     .selected_text("Choose an installed model")
                     .show_ui(ui, |ui| {
-                        for model in &panel.models {
+                        for model in &panel.conversations[prefs.provider.index()].models {
                             ui.selectable_value(&mut prefs.local_model, model.clone(), model);
                         }
                     });

@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ai;
 mod ai_cli;
+mod ai_codex;
+mod ai_dashboard;
+mod ai_discovery;
 mod ai_http;
 mod ai_usage;
 mod ai_view;
@@ -66,6 +69,46 @@ fn main() {
         let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
             windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         );
+    }
+    if let Some(report) = args
+        .windows(2)
+        .find(|a| a[0] == "--ai-connection-self-test")
+    {
+        let report_path = std::path::Path::new(&report[1]);
+        let root = report_path
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .join("connection-fixture");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink = ai::Sink {
+            tx,
+            ctx: egui::Context::default(),
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        let result = ai_codex::account(&ai::Preferences::default(), &root, &sink);
+        let mut ready = None;
+        let mut live = false;
+        let mut limits = 0;
+        let mut days = 0;
+        let mut models = 0;
+        let mut desktop_engine = false;
+        for event in rx.try_iter() {
+            match event {
+                ai::Event::Account(a) => {
+                    ready = a.ready;
+                    live = a.source.starts_with("Live");
+                    limits = a.limits.len();
+                    days = a.days.len();
+                    desktop_engine =
+                        a.engine.contains("WindowsApps") || a.engine.contains("OpenAI");
+                }
+                ai::Event::Models(m) => models = m.len(),
+                _ => {}
+            }
+        }
+        let value = serde_json::json!({"version":releases::VERSION,"passed":result.is_ok(),"ready":ready,"live_account":live,"limits_returned":limits,"daily_buckets_returned":days,"models_returned":models,"desktop_engine_found":desktop_engine,"generation_requested":false,"reset_consumed":false,"auth_tokens_read_by_notch":false,"error":result.err()});
+        let _ = std::fs::write(report_path, serde_json::to_vec_pretty(&value).unwrap());
+        return;
     }
     if let Some(report) = args.windows(2).find(|a| a[0] == "--storage-info") {
         let value = serde_json::json!({"version":releases::VERSION,"mode":format!("{:?}",storage::mode()),

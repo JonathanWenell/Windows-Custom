@@ -9,47 +9,11 @@ use std::{
 };
 
 pub fn find(prefs: &Preferences) -> Result<PathBuf, String> {
-    let (name, custom) = match prefs.provider {
-        Provider::Codex => ("codex.exe", &prefs.codex_path),
-        Provider::Claude => ("claude.exe", &prefs.claude_path),
-        _ => return Err("This provider doesn't use a sign-in app.".into()),
-    };
-    if !custom.trim().is_empty() {
-        let path = PathBuf::from(custom.trim());
-        return if path.is_absolute()
-            && path.is_file()
-            && path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
-        {
-            Ok(path)
-        } else {
-            Err("Choose the installed provider's .exe file in Connections.".into())
-        };
-    }
-    let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).map(|p| p.join(name)).collect())
-        .unwrap_or_default();
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
-        paths.push(PathBuf::from(profile).join(".local/bin").join(name));
-    }
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        paths.push(
-            PathBuf::from(appdata).join(
-                "npm/node_modules/@openai/codex/vendor/x86_64-pc-windows-msvc/codex/codex.exe",
-            ),
-        );
-    }
-    paths.into_iter().find(|p| p.is_file()).ok_or_else(|| {
-        format!(
-            "Install {}'s command-line app, or choose its .exe in Connections.",
-            prefs.provider.label()
-        )
-    })
+    crate::ai_discovery::find(prefs)
 }
-struct Job(windows::Win32::Foundation::HANDLE);
+pub(crate) struct Job(windows::Win32::Foundation::HANDLE);
 impl Job {
-    fn attach(child: &std::process::Child) -> Result<Self, String> {
+    pub(crate) fn attach(child: &std::process::Child) -> Result<Self, String> {
         use windows::Win32::{Foundation::HANDLE, System::JobObjects::*};
         unsafe {
             let handle = CreateJobObjectW(None, None)
@@ -351,6 +315,7 @@ impl Parser {
                             status: "Claude limit snapshot".into(),
                             source: "Reported by Claude during this request".into(),
                             observed: Some(chrono::Utc::now().timestamp()),
+                            ready: Some(true),
                             limits: vec![Limit {
                                 label: info["rateLimitType"]
                                     .as_str()
@@ -360,6 +325,7 @@ impl Parser {
                                 resets: info["resetsAt"].as_i64(),
                                 ..Default::default()
                             }],
+                            ..Default::default()
                         }));
                     }
                 }
@@ -370,9 +336,7 @@ impl Parser {
 pub fn account(prefs: &Preferences, _root: &Path, sink: &Sink) -> Result<(), String> {
     let path = find(prefs)?;
     if prefs.provider == Provider::Codex {
-        let mut account = crate::ai_usage::codex();
-        account.status = "Codex installed · sign-in managed by Codex".into();
-        sink.send(Event::Account(account));
+        return crate::ai_codex::account(prefs, _root, sink);
     } else {
         let mut command = Command::new(path);
         command.args(["auth", "status", "--json"]);
@@ -383,7 +347,7 @@ pub fn account(prefs: &Preferences, _root: &Path, sink: &Sink) -> Result<(), Str
             }
         })?;
         sink.send(Event::Account(Account {status:if logged_in {"Signed in to Claude Code"} else {"Sign in to Claude Code"}.into(),
-            source:"Plan limits appear only when Claude reports them. Token counts are tracked for this chat.".into(),observed:Some(chrono::Utc::now().timestamp()),..Default::default()}));
+            ready:Some(logged_in),source:"Plan limits appear only when Claude reports them. Token counts are tracked for this chat.".into(),observed:Some(chrono::Utc::now().timestamp()),..Default::default()}));
     }
     Ok(())
 }

@@ -23,7 +23,7 @@ impl Provider {
     pub const ALL: [Self; 4] = [Self::Codex, Self::Claude, Self::OpenRouter, Self::Local];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Codex => "Codex",
+            Self::Codex => "ChatGPT",
             Self::Claude => "Claude",
             Self::OpenRouter => "OpenRouter",
             Self::Local => "Local model",
@@ -131,6 +131,65 @@ pub struct Account {
     pub limits: Vec<Limit>,
     pub source: String,
     pub observed: Option<i64>,
+    pub ready: Option<bool>,
+    pub plan: String,
+    pub engine: String,
+    pub days: Vec<Daily>,
+    pub lifetime_tokens: Option<u64>,
+    pub streak: Option<u64>,
+    pub reset_credits: Option<u64>,
+    pub reset_expiry: Option<i64>,
+}
+#[derive(Default, Clone, Debug)]
+pub struct Daily {
+    pub date: String,
+    pub tokens: u64,
+}
+#[derive(Default, Clone)]
+pub struct ModelUsage {
+    pub model: String,
+    pub tokens: u64,
+    pub requests: u64,
+    pub cost: Option<f64>,
+}
+#[derive(Default, Clone)]
+pub struct Metrics {
+    pub models: Vec<ModelUsage>,
+    pub days: Vec<Daily>,
+    pub reports: u64,
+}
+impl Metrics {
+    fn record(&mut self, model: &str, usage: &Usage) {
+        self.reports = self.reports.saturating_add(1);
+        let tokens = usage.input.saturating_add(usage.output);
+        let model = if model.is_empty() {
+            "Provider default"
+        } else {
+            model
+        };
+        if !self.models.iter().any(|m| m.model == model) && self.models.len() < 64 {
+            self.models.push(ModelUsage {
+                model: model.into(),
+                ..Default::default()
+            });
+        }
+        if let Some(m) = self.models.iter_mut().find(|m| m.model == model) {
+            m.tokens = m.tokens.saturating_add(tokens);
+            m.requests = m.requests.saturating_add(1);
+            if let Some(c) = usage.cost {
+                m.cost = Some(m.cost.unwrap_or(0.0) + c);
+            }
+        }
+        let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+        if let Some(d) = self.days.iter_mut().find(|d| d.date == date) {
+            d.tokens = d.tokens.saturating_add(tokens);
+        } else {
+            self.days.push(Daily { date, tokens });
+        }
+        if self.days.len() > 91 {
+            self.days.remove(0);
+        }
+    }
 }
 #[derive(Default)]
 pub struct Conversation {
@@ -139,6 +198,8 @@ pub struct Conversation {
     pub account: Account,
     pub draft: String,
     pub error: String,
+    pub models: Vec<String>,
+    pub metrics: Metrics,
 }
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Page {
@@ -175,6 +236,7 @@ struct Work {
     cancel: Arc<AtomicBool>,
     chat: bool,
     started: Instant,
+    model: String,
 }
 pub struct Panel {
     pub root: PathBuf,
@@ -182,27 +244,32 @@ pub struct Panel {
     pub page: Page,
     pub key_input: String,
     pub connection_note: String,
-    pub models: Vec<String>,
     pub key_saved: bool,
     pub focus_draft: bool,
+    pub checked: [bool; 4],
     work: Option<Work>,
 }
 impl Panel {
     pub fn new(root: PathBuf) -> Self {
+        let key_saved = root.join("Connections/openrouter.key.enc").is_file();
         Self {
             root,
             conversations: std::array::from_fn(|_| Conversation::default()),
-            page: Page::Chat,
+            page: Page::Usage,
             key_input: String::new(),
             connection_note: String::new(),
-            models: Vec::new(),
-            key_saved: false,
+            key_saved,
             focus_draft: false,
+            checked: [false; 4],
             work: None,
         }
     }
     pub fn busy(&self) -> bool {
         self.work.is_some()
+    }
+    pub fn provider_changed(&mut self) {
+        self.connection_note.clear();
+        self.key_input.zeroize();
     }
     pub fn generating(&self) -> bool {
         self.work.as_ref().is_some_and(|w| w.chat)
@@ -229,6 +296,7 @@ impl Panel {
             cancel: cancel.clone(),
             chat,
             started: Instant::now(),
+            model: prefs.model().to_owned(),
         });
         self.conversations[prefs.provider.index()].error.clear();
         Some(Sink { tx, ctx, cancel })
@@ -263,6 +331,7 @@ impl Panel {
                         }
                     }
                     Ok(Event::Usage(usage)) => {
+                        session.metrics.record(&work.model, &usage);
                         session.usage.input = session.usage.input.saturating_add(usage.input);
                         session.usage.output = session.usage.output.saturating_add(usage.output);
                         session.usage.cached = session.usage.cached.saturating_add(usage.cached);
@@ -271,10 +340,20 @@ impl Panel {
                         }
                     }
                     Ok(Event::Account(account)) => session.account = account,
-                    Ok(Event::Models(models)) => self.models = models,
+                    Ok(Event::Models(models)) => session.models = models,
                     Ok(Event::Finished(result)) => {
+                        if result.is_ok() && work.chat {
+                            session.account.ready = Some(true);
+                            if session.account.status.is_empty() {
+                                session.account.status =
+                                    format!("{} connected", work.provider.label());
+                            }
+                        }
                         if let Err(error) = result {
                             session.error = error;
+                            if !work.chat {
+                                session.account.ready = Some(false);
+                            }
                         }
                         if work.cancel.load(Ordering::Relaxed) {
                             session.error = "Stopped. The partial reply is kept.".into();
@@ -300,6 +379,11 @@ impl Panel {
     }
     pub fn send_chat(&mut self, prefs: &Preferences, ctx: egui::Context) {
         if self.busy() {
+            return;
+        }
+        if prefs.provider == Provider::Local && prefs.local_model.trim().is_empty() {
+            self.conversations[3].error = "Choose a model from your local server first.".into();
+            self.page = Page::Connections;
             return;
         }
         let session = &mut self.conversations[prefs.provider.index()];
@@ -339,6 +423,7 @@ impl Panel {
         });
     }
     pub fn refresh(&mut self, prefs: &Preferences, ctx: egui::Context) {
+        self.checked[prefs.provider.index()] = true;
         let prefs = prefs.clone();
         let root = self.root.clone();
         let Some(sink) = self.start(prefs.clone(), ctx, false) else {
@@ -415,6 +500,39 @@ pub fn read_key(root: &std::path::Path) -> Result<zeroize::Zeroizing<String>, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn provider_switch_clears_transient_key_text_but_keeps_each_providers_models_and_usage() {
+        let mut p = Panel::new(PathBuf::new());
+        p.key_input = "fixture-key".into();
+        p.connection_note = "Old provider note".into();
+        p.conversations[0].models = vec!["codex-model".into()];
+        p.conversations[3].models = vec!["local-model".into()];
+        p.conversations[0].metrics.record(
+            "codex-model",
+            &Usage {
+                input: 10,
+                output: 3,
+                ..Default::default()
+            },
+        );
+        p.provider_changed();
+        assert!(p.key_input.is_empty() && p.connection_note.is_empty());
+        assert_eq!(p.conversations[3].models, vec!["local-model"]);
+        assert_eq!(p.conversations[0].metrics.models[0].tokens, 13);
+        assert_eq!(p.conversations[3].metrics.reports, 0);
+    }
+    #[test]
+    fn local_model_selection_is_required_without_losing_the_draft() {
+        let mut p = Panel::new(PathBuf::new());
+        p.conversations[3].draft = "Keep this draft".into();
+        let mut prefs = Preferences::default();
+        prefs.provider = Provider::Local;
+        p.send_chat(&prefs, egui::Context::default());
+        assert!(!p.busy());
+        assert_eq!(p.conversations[3].draft, "Keep this draft");
+        assert!(p.conversations[3].messages.is_empty());
+        assert!(p.page == Page::Connections);
+    }
     #[test]
     fn saved_openrouter_key_is_encrypted_and_not_kept_in_the_input() {
         let root = std::env::temp_dir().join(format!(

@@ -470,7 +470,83 @@ impl Notch {
                                 ..Default::default()
                             },
                         ],
+                        ready: Some(true),
+                        plan: "pro".into(),
+                        ..Default::default()
                     };
+                    session.metrics.models = vec![crate::ai::ModelUsage {
+                        model: if app.settings.ai.provider == crate::ai::Provider::Claude {
+                            "Sonnet"
+                        } else {
+                            "Provider default"
+                        }
+                        .into(),
+                        tokens: 14640,
+                        requests: 12,
+                        cost: None,
+                    }];
+                    session.metrics.reports = 12;
+                    let today = chrono::Local::now().date_naive();
+                    let days: Vec<_> = (0..91)
+                        .map(|i| crate::ai::Daily {
+                            date: (today - chrono::Days::new(i))
+                                .format("%Y-%m-%d")
+                                .to_string(),
+                            tokens: if i % 7 == 0 {
+                                0
+                            } else {
+                                (i * 791 + 1081) % 45000
+                            },
+                        })
+                        .collect();
+                    if app.settings.ai.provider == crate::ai::Provider::Codex {
+                        session.account.status = "ChatGPT connected".into();
+                        session.account.days = days;
+                        session.account.streak = Some(12);
+                        session.account.lifetime_tokens = Some(2930000);
+                        session.account.reset_credits = Some(2);
+                        session.account.reset_expiry =
+                            Some(chrono::Utc::now().timestamp() + 6 * 86400);
+                    } else {
+                        session.account.plan.clear();
+                        session.metrics.days = vec![crate::ai::Daily {
+                            date: today.format("%Y-%m-%d").to_string(),
+                            tokens: 14640,
+                        }];
+                        if app.settings.ai.provider == crate::ai::Provider::Local {
+                            session.account.status = "Local server connected".into();
+                            session.account.limits.clear();
+                            session.models = vec!["local-model".into()];
+                        }
+                        if app.settings.ai.provider == crate::ai::Provider::Claude {
+                            session.account.status = "Claude Code connected".into();
+                            session.account.limits.truncate(1);
+                        }
+                        if app.settings.ai.provider == crate::ai::Provider::OpenRouter {
+                            session.account.status = "OpenRouter connected".into();
+                            session.account.limits = vec![crate::ai::Limit {
+                                label: "Key budget".into(),
+                                remaining: Some(40.0),
+                                total: Some(100.0),
+                                used: Some(60.0),
+                                ..Default::default()
+                            }];
+                            session.usage.cost = Some(0.084);
+                        }
+                    }
+                }
+                if view.contains("missing") {
+                    session.error =
+                        "Couldn’t find the Codex engine. Install the CLI or browse to codex.exe."
+                            .into();
+                    session.account.ready = Some(false);
+                }
+                if view.contains("signedout") {
+                    session.account.status = "Sign in to ChatGPT".into();
+                    session.account.ready = Some(false);
+                    session.account.limits.clear();
+                    session.account.days.clear();
+                    session.account.reset_credits = None;
                 }
             } else if app
                 .preview_view
@@ -5257,7 +5333,9 @@ impl eframe::App for Notch {
                 610.0
             }
         } else {
-            if self.tab == Tab::Timer {
+            if self.tab == Tab::Ai {
+                crate::ai_view::height(ctx, &self.settings.ai, self.ai.page)
+            } else if self.tab == Tab::Timer {
                 self.timer_page.height() + 88.0
             } else {
                 panel_height(self.tab)
