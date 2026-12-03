@@ -1,0 +1,46 @@
+# Windows Custom
+
+A Windows customization project. The first module is **Notch**: a small native Rust companion at the top of your screen.
+
+[Download the latest release](https://github.com/JonathanWenell/Windows-Custom/releases/latest) · [Notch source](notch/) · [AI setup](notch/AI.md)
+
+## Notch
+
+Music controls, a clipboard history, saved screenshots and pictures, a file shelf, timers, search and quick actions. Keep the compact island attached to the screen edge or make it float, resize it by dragging, choose hover or click to expand, and choose what appears on it.
+
+- **Your island:** optional track title, artwork, previous/play-pause/next, battery and clock. The expanded header's clock and battery are separate choices.
+- **Your layout:** arrange Home blocks in Settings. All Tools keeps every page reachable when the quick-access row fills up.
+- **AI:** one panel for Chat, Usage and Connections. Choose Codex, Claude Code, OpenRouter, Ollama or a local OpenAI-compatible server. Use your own account, key or local model. Reported usage is labelled; unavailable limits are not guessed.
+- **Quiet by default:** track-change popups are off. Other activity notices are optional.
+- **Local essentials:** history is protected with Windows DPAPI. Saved images, file references and settings stay on the PC. AI connections are optional and receive only messages you send.
+- **Utilities:** Keep awake, microphone mute, capture/snip, Windows lock and Lock & screen off. The last action keeps the PC running; it does not call suspend or shutdown.
+- **Recovery:** backup/import and a data folder outside installed app files. Manual update checks; automatic update installation is disabled.
+
+This is an early, unsigned build for Windows 10/11 x64. It needs a working OpenGL graphics driver. No .NET runtime, browser, server or account is required for the local notch features. Optional cloud AI has its own accounts, usage limits and privacy terms. See [AI.md](notch/AI.md) for what each adapter can report.
+
+## Run
+
+Use the per-user **Setup.exe** installer, or extract **Portable.zip** and open the top-level **Notch.exe**. Quit an older running copy from its tray menu before switching between installed and portable copies.
+
+Portable data stays in `NotchData` beside the top-level launcher. Installed data uses `%LOCALAPPDATA%/Notch/UserData`, outside the installation. To move from portable to installed, open Settings > About > Import data and choose the old NotchData folder. It is validated and copied; the source is kept and current data is backed up first. AI credentials are set up separately and are not imported.
+
+`Ctrl+Alt+N` reveals a hidden notch. `Ctrl+Alt+Space` opens search. Quit is in the tray menu. Global shortcuts can be changed in Settings; the reveal recovery shortcut remains reserved.
+
+## Build
+
+Install Rust for `x86_64-pc-windows-msvc` and the MSVC C++ build tools/Windows SDK.
+
+```powershell
+./notch/Build-Rust.ps1 -Test
+./notch/Build-Rust.ps1
+```
+
+The executable is written to `notch/portable-rust/Notch.exe`. `./notch/Run.cmd` opens a local build. Build and packaging details: [RELEASING.md](notch/RELEASING.md).
+
+The release workflow tests and builds Windows x64, packages an installer/portable ZIP, verifies archive contents and hashes, then publishes a versioned GitHub release. Normal source uploads exclude personal data, build caches and credentials. Release assets include the feed consumed by manual update checking. Bump Cargo.toml before publishing a new version; the workflow does not overwrite an existing versioned release.
+
+## Scope and verification
+
+The app's Windows integrations are separate from its presentation. Most automated tests use fake media/power providers and isolated data. Native UI previews are app-owned fixtures; a preview is not a real provider sign-in, paid generation, physical display-off check or installer test on a fresh Windows profile. Treat this as an early personal desktop utility.
+
+The project takes interface inspiration from [Dynamic Island](https://dynamicisland.dev/) and [Vorssaint](https://vorssaint.com/). Its Rust implementation and assets are separate; it is not affiliated with either project or Apple.
