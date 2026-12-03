@@ -1,4 +1,4 @@
-WINDOWS CUSTOM · NOTCH 0.31.0 — Rust desktop companion for Windows
+WINDOWS CUSTOM · NOTCH 0.31.1 — Rust desktop companion for Windows
 
 RUN
 Double-click Run.cmd. It opens the current build, refreshes the stable Notch.exe
@@ -9,6 +9,10 @@ You can also use the per-user Windows installer and its Start menu shortcut.
 No .NET runtime, browser, web server or account is required to run Notch.
 
 WHAT'S NEW
+0.31.1 shows track time remaining, enables the compact Keep awake toggle and copies
+images with one click. Copy feedback uses spare header space without adding height.
+The small notch measures short titles and truncates long ones to keep it compact.
+
 0.31 adds effort selection, encrypted local chat archives, scoped usage, known
 API-equivalent estimates with coverage, and explicit in-app reset-credit use.
 Cards and Stack gain live placement, with optional AI/Files/Search/Battery blocks.

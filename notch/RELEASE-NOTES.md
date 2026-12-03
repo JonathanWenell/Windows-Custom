@@ -1,14 +1,12 @@
-Windows Custom · Notch 0.31.0 for Windows 10/11 x64.
+Windows Custom · Notch 0.31.1 for Windows 10/11 x64.
 
-- A more useful AI workspace: model effort selection, encrypted local chat archives, and separate usage scopes for your Notch conversation, saved chats, account activity or a specific account chat.
-- Richer ChatGPT overview with known API-equivalent cost estimates, cached-token discounts, model/project breakdowns, pricing coverage and readable billion/trillion token counts. Subscription billing is kept separate; unavailable costs stay unknown.
-- Use reported reset credits inside Notch, with an explicit review step, a stable retry ID and refreshed limits. Sign-in completion refreshes the connection automatically.
-- Cards and Stack now share the live placement editor used by Wide and Board. Each preset remembers its arrangement. Add AI, Files, Search and Battery blocks to Home.
-- A dedicated playback command lane, immediate play/pause feedback and asynchronous native requests keep controls responsive while metadata/artwork load.
-- The compact notch widens automatically to fit enabled playback controls, clock and battery.
+- Home players show time remaining. Full player cards also show elapsed time; smaller spaces keep the remaining time beside the artist. Live streams with no reported duration do not show invented times.
+- Click the green Keep awake icon on the compact notch to turn it off. Controls remain compact while hovered; repeated changes are blocked until Windows acknowledges the request.
+- Playback hit areas now match the visible button spacing, so control clicks do not expand the notch.
+- One click on a saved image or screenshot copies it. Dragging still drags the file out without copying; use Open to view the image.
+- Copy confirmation uses spare header space and disappears after a moment. Headers without room omit it. It no longer adds a footer row or increases the notch height.
+- Compact width measures the visible content and gives song titles a shorter, truncated space. A short title no longer reserves a large empty area. Manually chosen width still acts as a minimum, and clock, battery and playback controls keep their space.
 
-The selected connection is checked once on opening; later refreshes are manual. No prompts, sign-in or resets start automatically. Chat archives stay on this PC and use Windows encryption. See AI.md for the sources and limits of each provider's data.
+Use Setup.exe, or extract Portable.zip and open the top-level Notch.exe. Quit an older running copy from the tray before switching copies. Local data is preserved. This remains an early unsigned release with manual updates.
 
-Use Setup.exe, or extract Portable.zip and open the top-level Notch.exe. Quit an older running copy from the tray before switching copies. This remains an early unsigned release with manual updates.
-
-Validation uses automated tests, native previews, simulated providers and an actual read-only account query without a terminal PATH. Paid generation, real reset redemption, provider sign-in and fresh-profile installer execution were not performed.
+Validation covers 157 passing tests, 21 native preview/check scenes, 12 resize gestures, native text scales and package integrity. Click/drag and pending-state checks use isolated inputs and fake workers; no real clipboard or power-state changes were performed.

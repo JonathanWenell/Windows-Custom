@@ -26,6 +26,7 @@ use std::{
 include!("ui_spatial.rs");
 
 include!("ui_home_extras.rs");
+include!("ui_details.rs");
 
 const WHITE: Color32 = Color32::from_rgb(236, 236, 239);
 const MUTED: Color32 = Color32::from_rgb(170, 170, 176);
@@ -144,6 +145,7 @@ pub struct Notch {
     query: String,
     clipboard_query: String,
     clipboard_copied: Option<(u64, Instant)>,
+    copy_notice: Option<Instant>,
     results: Vec<(String, PathBuf)>,
     result_index: usize,
     focus_search: bool,
@@ -317,6 +319,7 @@ impl Notch {
             query: String::new(),
             clipboard_query: String::new(),
             clipboard_copied: None,
+            copy_notice: None,
             results: Vec::new(),
             result_index: 0,
             focus_search: false,
@@ -957,6 +960,21 @@ impl Notch {
         if app.preview.is_some() && std::env::args().any(|arg| arg == "--preview-collapsed") {
             app.island.reveal();
         }
+        if app.preview.is_some() {
+            if std::env::args().any(|arg| arg == "--preview-copy-feedback") {
+                app.copy_notice = Some(Instant::now());
+                app.selected = app.history.images.first().map(|e| e.id);
+            }
+            if std::env::args().any(|arg| arg == "--preview-short-title") {
+                app.media.title = "Sky".into();
+            }
+            if std::env::args().any(|arg| arg == "--preview-awake") {
+                app.awake_on = true;
+            }
+            if std::env::args().any(|arg| arg == "--preview-live-stream") {
+                app.media.duration = 0.0;
+            }
+        }
         if app.preview.is_none() && std::env::args().any(|arg| arg == "--import-data") {
             app.tab = Tab::Settings;
             app.settings_section = SettingsSection::About;
@@ -1125,11 +1143,11 @@ impl Notch {
                     self.hide.show(now);
                     ctx.request_repaint_after(Duration::from_secs(2));
                 }
-                Event::TextCopied(id) => {
-                    self.clipboard_copied = Some((id, Instant::now()));
-                    if self.status == "Copied. Ready to paste." {
-                        self.status.clear();
+                Event::Copied(kind, id) => {
+                    if kind == Kind::Text {
+                        self.clipboard_copied = Some((id, Instant::now()));
                     }
+                    self.copy_notice = Some(Instant::now());
                     ctx.request_repaint_after(Duration::from_secs(2));
                 }
                 Event::Audio(source, audio) => {
@@ -1373,6 +1391,17 @@ impl Notch {
                 }
                 response.on_hover_text(name);
             }
+            let copy_visible = copy_feedback(
+                ui,
+                Rect::from_min_max(
+                    pos2(rail.right() + 8.0, rail.top()),
+                    pos2(ui.max_rect().right() - reserved - 8.0, rail.bottom()),
+                ),
+                self.copy_notice
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(2)),
+            );
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(egui::Id::new("header-copy-feedback"), copy_visible));
             ui.add_space(5.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (dock, _) =
@@ -1598,47 +1627,7 @@ impl Notch {
         }
     }
 
-    fn compact_needed(&self, ctx: &egui::Context) -> f32 {
-        let painter = ctx.debug_painter();
-        let time = clock::time(self.local_time.time(), &self.settings);
-        let clock = if self.settings.clock_compact {
-            painter.layout_no_wrap(time, heading(10.5), WHITE).size().x + 14.0
-        } else {
-            0.0
-        };
-        let battery = if self.settings.compact_battery {
-            painter
-                .layout_no_wrap("100%".into(), body_font(9.5), WHITE)
-                .size()
-                .x
-                + 14.0
-        } else {
-            0.0
-        };
-        24.0 + if self.settings.compact_artwork {
-            28.0
-        } else {
-            0.0
-        } + if self.settings.compact_title {
-            112.0
-        } else if self.settings.clock_date && self.settings.clock_compact {
-            82.0
-        } else {
-            0.0
-        } + clock
-            + battery
-            + 28.0
-                * [
-                    self.settings.compact_previous,
-                    self.settings.compact_play_pause,
-                    self.settings.compact_next,
-                ]
-                .into_iter()
-                .filter(|v| *v)
-                .count() as f32
-            + if self.awake_on { 18.0 } else { 0.0 }
-    }
-    fn compact_labels(&mut self, ui: &mut egui::Ui, r: Rect) {
+    fn compact_content(&self) -> (String, bool, Option<String>) {
         let activity = self.active_timer().end.is_some() || !self.media.title.is_empty();
         let main_is_clock = (!activity || !self.settings.compact_title)
             && self.settings.clock_compact
@@ -1658,6 +1647,61 @@ impl Notch {
         };
         let clock = (self.settings.clock_compact && !main_is_clock)
             .then(|| clock::time(self.local_time.time(), &self.settings));
+        (label, main_is_clock, clock)
+    }
+    fn compact_needed(&self, ctx: &egui::Context) -> f32 {
+        let painter = ctx.debug_painter();
+        let (label, main_is_clock, clock) = self.compact_content();
+        let label_width = painter
+            .layout_no_wrap(
+                label,
+                if main_is_clock {
+                    heading(12.0)
+                } else {
+                    body_font(10.5)
+                },
+                WHITE,
+            )
+            .size()
+            .x
+            .min(if main_is_clock { 120.0 } else { 64.0 });
+        let clock = clock.map_or(0.0, |time| {
+            painter.layout_no_wrap(time, heading(10.5), WHITE).size().x + 11.0
+        });
+        let battery = if self.settings.compact_battery {
+            painter
+                .layout_no_wrap("100%".into(), body_font(9.5), WHITE)
+                .size()
+                .x
+                + 14.0
+        } else {
+            0.0
+        };
+        24.0 + if self.settings.compact_artwork {
+            28.0
+        } else {
+            0.0
+        } + label_width
+            + 6.0
+            + clock
+            + battery
+            + COMPACT_CONTROL_STEP
+                * [
+                    self.settings.compact_previous,
+                    self.settings.compact_play_pause,
+                    self.settings.compact_next,
+                ]
+                .into_iter()
+                .filter(|v| *v)
+                .count() as f32
+            + if self.awake_on {
+                COMPACT_AWAKE_WIDTH
+            } else {
+                0.0
+            }
+    }
+    fn compact_labels(&mut self, ui: &mut egui::Ui, r: Rect) {
+        let (label, main_is_clock, clock) = self.compact_content();
         let clock_font = heading(10.5);
         let battery_font = body_font(9.5);
         let battery = self
@@ -1678,17 +1722,20 @@ impl Notch {
             .size()
             .x
             + 11.0;
-        let indicator_width = if self.awake_on { 18.0 } else { 0.0 };
-        if self.awake_on {
-            let indicator =
-                Rect::from_center_size(pos2(r.right() - 6.0, r.center().y), vec2(13.0, 13.0));
-            draw_icon(ui.painter(), indicator, Icon::Coffee, GREEN);
-            ui.interact(
-                indicator.expand(3.0),
-                ui.id().with("compact-awake"),
-                Sense::hover(),
+        let indicator_width = if self.awake_on {
+            COMPACT_AWAKE_WIDTH
+        } else {
+            0.0
+        };
+        if self.awake_on
+            && compact_awake_control(
+                ui,
+                compact_awake_rect(r),
+                !self.awake_pending && !self.sleep.pending(),
+                &self.awake_hint(),
             )
-            .on_hover_text("Keep awake is on");
+        {
+            self.request_keep_awake(ui.ctx());
         }
         let mut right = r.right() - indicator_width;
         for (show, icon, enabled, action, hint) in [
@@ -1725,7 +1772,7 @@ impl Notch {
                 {
                     self.media_command(MediaCommand::Action(action, 0.0));
                 }
-                right -= 28.0;
+                right -= COMPACT_CONTROL_STEP;
             }
         }
         let leading = if self.settings.compact_artwork {
@@ -2988,11 +3035,17 @@ impl Notch {
                                         if response.clicked() {
                                             self.selected = Some(entry.id);
                                         }
-                                        if response.double_clicked() {
-                                            self.send(Command::Open(entry.clone()));
-                                        }
-                                        if response.drag_started() {
-                                            self.pending_drag = Some(entry.clone());
+                                        match collection_action(&kind, &response) {
+                                            Some(CollectionAction::Copy) => {
+                                                self.send(Command::Copy(entry.clone()))
+                                            }
+                                            Some(CollectionAction::Open) => {
+                                                self.send(Command::Open(entry.clone()))
+                                            }
+                                            Some(CollectionAction::Drag) => {
+                                                self.pending_drag = Some(entry.clone())
+                                            }
+                                            None => {}
                                         }
                                         if entry.pinned {
                                             let badge = Rect::from_center_size(
@@ -4912,7 +4965,7 @@ impl Notch {
                 let clear_inside = clear_bounds.map(|b| {
                     self.rect.contains(pos2(b[0], b[1])) && self.rect.contains(pos2(b[2], b[3]))
                 });
-                let metrics = serde_json::json!({"gallery_clear_inside":clear_inside,"version":env!("CARGO_PKG_VERSION"),"pixels_per_point":ctx.pixels_per_point(),"native_monitor_pixels_per_point":ctx.native_pixels_per_point(),"zoom_factor":ctx.zoom_factor(),"panel_width":self.settings.panel_width,"expanded_text_layer_scale":layer_scale("notch-expanded"),"compact_text_layer_scale":layer_scale("notch-compact"),"popup_text_layer_scale":layer_scale("activity-popup"),"minimum_text_points":12.0});
+                let metrics = serde_json::json!({"gallery_clear_inside":clear_inside,"version":env!("CARGO_PKG_VERSION"),"pixels_per_point":ctx.pixels_per_point(),"native_monitor_pixels_per_point":ctx.native_pixels_per_point(),"zoom_factor":ctx.zoom_factor(),"panel_width":self.settings.panel_width,"expanded_text_layer_scale":layer_scale("notch-expanded"),"compact_text_layer_scale":layer_scale("notch-compact"),"popup_text_layer_scale":layer_scale("activity-popup"),"minimum_text_points":12.0,"visible_width":self.rect.width(),"visible_height":self.rect.height(),"body_status_space":if self.status.is_empty(){0.0}else{20.0},"header_copy_feedback":ctx.data(|d|d.get_temp::<bool>(egui::Id::new("header-copy-feedback")).unwrap_or(false))});
                 let _ = std::fs::write(
                     directory.join("render-info.json"),
                     serde_json::to_vec_pretty(&metrics).unwrap(),
@@ -5634,7 +5687,14 @@ impl eframe::App for Notch {
                 }
                 if !resizing && !popup_active {
                     self.island.instant_leave = self.settings.hide_delay == 0;
-                    self.island.update(now, hovered, busy);
+                    let control_hover = !self.island.expanded
+                        && compact_controls_area(
+                            self.rect.shrink(12.0),
+                            &self.settings,
+                            self.awake_on,
+                        )
+                        .contains(local);
+                    self.island.update(now, hovered && !control_hover, busy);
                 }
             } else {
                 self.island.reveal();
@@ -6209,24 +6269,6 @@ mod ai_focus_tests {
         assert!(ai_interaction_busy(&ctx, true, true));
         assert!(!ai_interaction_busy(&ctx, false, true));
     }
-}
-fn compact_controls_area(r: Rect, settings: &Settings, awake: bool) -> Rect {
-    let count = [
-        settings.compact_previous,
-        settings.compact_play_pause,
-        settings.compact_next,
-    ]
-    .into_iter()
-    .filter(|v| *v)
-    .count();
-    if count == 0 {
-        return Rect::NOTHING;
-    }
-    let right = r.right() - if awake { 18.0 } else { 0.0 };
-    Rect::from_min_max(
-        pos2(right - count as f32 * 23.0, r.center().y - 14.0),
-        pos2(right, r.center().y + 14.0),
-    )
 }
 fn panel_height(tab: Tab) -> f32 {
     match tab {

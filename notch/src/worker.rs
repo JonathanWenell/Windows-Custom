@@ -39,7 +39,7 @@ pub enum Event {
     Backup(Result<PathBuf, String>),
     Picture(u64, Pixels),
     Status(String),
-    TextCopied(u64),
+    Copied(Kind, u64),
     ScreenOffFinished(Result<(), String>),
     KeepAwake(Result<bool, String>),
     LockFinished(Result<(), String>),
@@ -334,11 +334,7 @@ fn storage_loop(mut store: Store, rx: Receiver<Command>, tx: Sender<Event>, ctx:
                         sequence = platform::sequence();
                         capture_pending = None;
                         if result.is_ok() {
-                            if entry.kind == Kind::Text {
-                                emit(&tx, &ctx, Event::TextCopied(entry.id));
-                            } else {
-                                emit(&tx, &ctx, Event::Status("Copied. Ready to paste.".into()));
-                            }
+                            emit(&tx, &ctx, Event::Copied(entry.kind.clone(), entry.id));
                         }
                         result
                     }

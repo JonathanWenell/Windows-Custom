@@ -1,3 +1,12 @@
+0.31.1 · Small details, less space
+
+- Home players show time remaining. Full player cards also show elapsed time; smaller spaces keep the remaining time beside the artist. Live streams with no reported duration do not show invented times.
+- Click the green Keep awake icon on the compact notch to turn it off. Controls remain compact while hovered; repeated changes are blocked until Windows acknowledges the request.
+- Playback hit areas now match the visible button spacing, so control clicks do not expand the notch.
+- One click on a saved image or screenshot copies it. Dragging still drags the file out without copying; use Open to view the image.
+- Copy confirmation uses spare header space and disappears after a moment. Narrow headers omit it. It no longer adds a footer row or increases the notch height.
+- Compact width measures the visible content and gives song titles a shorter, truncated space. A short title no longer reserves a large empty area. Manually chosen width still acts as a minimum, and clock, battery and playback controls keep their space.
+
 0.31.0 · Arrange, connect and keep
 
 - A more useful AI workspace: model effort selection, encrypted local chat archives, and separate usage scopes for your Notch conversation, saved chats, account activity or a specific account chat.

@@ -184,6 +184,7 @@ impl Notch {
         }
     }
     fn spatial_media(&mut self, ui: &mut egui::Ui, r: Rect) {
+        let times = track_times(self.media.position, self.media.duration);
         let bar = r.height() < 126.0;
         let narrow = r.width() < 300.0;
         let tiny = r.width() < 180.0;
@@ -242,17 +243,56 @@ impl Notch {
             heading(if narrow { 12.0 } else { 14.0 }),
             WHITE,
         );
+        let inline_time = (bar || tiny).then(|| times.as_ref()).flatten();
+        let time_width = inline_time.map_or(0.0, |t| {
+            ui.painter()
+                .layout_no_wrap(t.remaining.clone(), body_font(11.0), MUTED)
+                .size()
+                .x
+                + 8.0
+        });
         paint_single_line(
             ui,
             Rect::from_min_max(
                 pos2(start, r.top() + if tiny { 70.0 } else { 31.0 }),
-                pos2(end, r.top() + if tiny { 87.0 } else { 48.0 }),
+                pos2(
+                    (end - time_width).max(start),
+                    r.top() + if tiny { 87.0 } else { 48.0 },
+                ),
             ),
             &self.media.artist,
             body_font(11.0),
             MUTED,
         );
-        if !bar && !narrow && self.media.duration > 0.0 {
+        if let Some(t) = inline_time {
+            ui.painter().text(
+                pos2(end, r.top() + if tiny { 78.5 } else { 39.5 }),
+                Align2::RIGHT_CENTER,
+                &t.remaining,
+                body_font(11.0),
+                MUTED,
+            );
+        }
+        if !bar && !tiny {
+            if let Some(t) = &times {
+                let y = r.top() + if narrow { 57.0 } else { 73.0 };
+                ui.painter().text(
+                    pos2(start, y),
+                    Align2::LEFT_CENTER,
+                    &t.elapsed,
+                    body_font(11.0),
+                    MUTED,
+                );
+                ui.painter().text(
+                    pos2(end, y),
+                    Align2::RIGHT_CENTER,
+                    &t.remaining,
+                    body_font(11.0),
+                    MUTED,
+                );
+            }
+        }
+        if !bar && !narrow && times.is_some() {
             let track = Rect::from_min_size(
                 pos2(start, r.top() + 62.0),
                 vec2((r.right() - start - 14.0).max(5.0), 2.0),
@@ -280,7 +320,7 @@ impl Notch {
                 Rect::from_min_size(
                     track.min,
                     vec2(
-                        track.width() * (self.media.position / self.media.duration) as f32,
+                        track.width() * times.as_ref().map_or(0.0, |t| t.fraction),
                         2.0,
                     ),
                 ),
