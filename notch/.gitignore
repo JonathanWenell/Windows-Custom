@@ -1,0 +1,12 @@
+bin/
+obj/
+portable/
+*.log
+notch.settings.json*
+
+target/
+portable-rust/
+NotchData/
+NotchBackups/
+NotchData-before-import-*/
+.notch-import-*/

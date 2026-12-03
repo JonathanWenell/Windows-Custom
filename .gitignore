@@ -1,0 +1,16 @@
+/work/
+/outputs/
+**/target/
+**/portable-rust/
+**/NotchData/
+**/NotchBackups/
+**/NotchData-before-import-*/
+**/.notch-import-*/
+**/Connections/
+*.pfx
+*.pem
+*.key
+*.enc
+*.log
+.env
+.env.*

@@ -1,0 +1,23 @@
+0.28.0 · Your island, your controls
+
+Track-change popups are off, including for existing installations. Other popup types stay optional.
+Choose click-to-expand in Settings > Behaviour. Hover still reveals a hidden compact notch.
+Settings > Island controls the compact title, artwork, previous/play-pause/next, battery and clock. The expanded clock and battery can be hidden separately.
+All Tools keeps every page reachable when quick-access tabs run out of room. Existing quick actions stay in the header.
+AI brings Chat, Usage and Connections together. Choose Codex, Claude Code, OpenRouter, Ollama or a local OpenAI-compatible server.
+Provider sign-in stays in its own app. OpenRouter keys use Windows encryption and are excluded from backups. Chat is in memory; no clipboard, screenshots or files are attached automatically.
+Real provider token counts, reported plan windows and OpenRouter key/effective budgets. Missing or expired limits are labelled; none are estimated.
+Manual release checks now point to JonathanWenell/Windows-Custom. Automatic downloads and installation remain disabled.
+
+0.27.0 · Releases & local data
+
+Settings now includes About: version, release notes, manual update checks and data tools.
+Create a backup of your encrypted history, saved images and settings without stopping the notch.
+Installed copies store personal data separately from the application. Portable copies keep NotchData beside the executable.
+Import a NotchData folder or backup on restart. Existing data is backed up and kept for recovery.
+Windows installer and clean portable package. Updates are manual; no background checks or automatic installs.
+
+0.26.0 · Timer motion
+
+Curved timer wheel, taller edge ticks, continuous trackpad movement and a softer settle.
+Native-size digit rolls and live Home layout reordering.

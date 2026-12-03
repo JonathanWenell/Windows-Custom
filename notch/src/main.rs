@@ -1,0 +1,263 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod ai;
+mod ai_cli;
+mod ai_http;
+mod ai_usage;
+mod ai_view;
+mod app_audio;
+mod audio_match;
+mod clock;
+mod controls;
+mod home_editor;
+mod hotkeys;
+mod image_clipboard;
+mod island;
+mod keep_awake;
+mod layout;
+mod model;
+mod monitors;
+mod motion;
+mod platform;
+mod polish;
+mod popups;
+mod power;
+mod privacy;
+mod releases;
+mod render;
+mod resize;
+mod spotify_volume;
+mod startup;
+mod storage;
+mod store;
+mod timer;
+mod timer_view;
+mod ui;
+mod volume;
+mod wheel;
+mod worker;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let diagnostic = args.iter().any(|a| {
+        a == "--preview-dir"
+            || a.ends_with("-self-test")
+            || a == "--check-release-folder"
+            || a == "--check-release-server"
+            || a == "--storage-info"
+    });
+    if !diagnostic {
+        // Required installer hooks run before any window, mutex or capture worker.
+        // Cached packages are never applied automatically at launch.
+        velopack::VelopackApp::build()
+            .set_auto_apply_on_startup(false)
+            .on_before_uninstall_fast_callback(|_| {
+                let _ = startup::set_enabled(false);
+            })
+            .run();
+    }
+    if let Some(parent) = args.windows(2).find(|a| a[0] == "--wait-for-parent") {
+        if let Err(error) = storage::wait_for_parent(&parent[1]) {
+            startup_message(&error);
+            return;
+        }
+    }
+    unsafe {
+        let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+            windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        );
+    }
+    if let Some(report) = args.windows(2).find(|a| a[0] == "--storage-info") {
+        let value = serde_json::json!({"version":releases::VERSION,"mode":format!("{:?}",storage::mode()),
+            "data_root":storage::resolve(),"data_created":false,"startup_changed":false});
+        let _ = std::fs::write(&report[1], serde_json::to_vec_pretty(&value).unwrap());
+        return;
+    }
+    let local_feed = args.windows(2).find(|a| a[0] == "--check-release-folder");
+    if local_feed.is_some() || args.iter().any(|a| a == "--check-release-server") {
+        let result = if let Some(folder) = local_feed {
+            releases::check_folder(std::path::Path::new(&folder[1]))
+        } else {
+            releases::check_online()
+        };
+        let passed = result.is_ok();
+        if let Some(report) = args.windows(2).find(|a| a[0] == "--report") {
+            let value = serde_json::json!({"passed":passed,"result":format!("{result:?}"),"packages_downloaded":false,"installed":false});
+            let _ = std::fs::write(&report[1], serde_json::to_vec_pretty(&value).unwrap());
+        }
+        std::process::exit(if passed { 0 } else { 1 });
+    }
+    if let Some(report) = args.windows(2).find(|a| a[0] == "--keep-awake-self-test") {
+        let result = keep_awake::self_test();
+        let passed = result.is_ok();
+        let value = result.unwrap_or_else(
+            |error| serde_json::json!({"passed":false,"error":error,"sleep_invoked":false}),
+        );
+        let _ = std::fs::write(&report[1], serde_json::to_vec_pretty(&value).unwrap());
+        std::process::exit(if passed { 0 } else { 1 });
+    }
+    if let Some(report) = args
+        .windows(2)
+        .find(|a| a[0] == "--screen-off-self-test" || a[0] == "--sleep-self-test")
+    {
+        let result = power::self_test();
+        let passed = result.as_ref().is_ok_and(|value| value["passed"] == true);
+        let value=result.unwrap_or_else(|error|serde_json::json!({"passed":false,"error":error,"suspend_api_called":false,"pc_suspended":false}));
+        let _ = std::fs::write(&report[1], serde_json::to_vec_pretty(&value).unwrap());
+        std::process::exit(if passed { 0 } else { 1 });
+    }
+    if let Some(report) = args.windows(2).find(|a| a[0] == "--volume-self-test") {
+        let result = spotify_volume::self_test();
+        let passed = result.is_ok();
+        let value = result.unwrap_or_else(
+            |error| serde_json::json!({"passed":false,"error":error,"real_audio_changed":false}),
+        );
+        let _ = std::fs::write(&report[1], serde_json::to_vec_pretty(&value).unwrap());
+        std::process::exit(if passed { 0 } else { 1 });
+    }
+    if let Some(report) = args.windows(2).find(|a| a[0] == "--startup-self-test") {
+        let result = crate::startup::read();
+        let value = match result {
+            Ok(state) => serde_json::json!({"readable":true,"state":state,"changed":false}),
+            Err(error) => serde_json::json!({"readable":false,"error":error,"changed":false}),
+        };
+        let _ = std::fs::write(&report[1], serde_json::to_vec_pretty(&value).unwrap());
+        return;
+    }
+    if let Some(report) = args.windows(2).find(|a| a[0] == "--controls-self-test") {
+        let _ = std::fs::write(
+            &report[1],
+            serde_json::to_vec_pretty(&controls::read_only_probe()).unwrap(),
+        );
+        return;
+    }
+    if let Some(report) = args.windows(2).find(|a| a[0] == "--monitor-self-test") {
+        let displays = monitors::list();
+        let valid = !displays.is_empty()
+            && displays
+                .iter()
+                .all(|m| m.size().iter().all(|n| n.is_finite() && *n > 0.0));
+        let value = serde_json::json!({"passed":valid,"detected":displays.len(),"displays":displays,"note":"Read-only enumeration; no window was moved and no screenshot was taken."});
+        let _ = std::fs::write(&report[1], serde_json::to_vec_pretty(&value).unwrap());
+        std::process::exit(if valid { 0 } else { 1 });
+    }
+    if let Some(report) = args.windows(2).find(|a| a[0] == "--audio-self-test") {
+        let result = app_audio::self_test();
+        let success = result.is_ok();
+        let report_value =
+            result.unwrap_or_else(|error| serde_json::json!({"error": error.to_string()}));
+        let _ = std::fs::write(
+            &report[1],
+            serde_json::to_vec_pretty(&report_value).unwrap_or_default(),
+        );
+        std::process::exit(if success { 0 } else { 1 });
+    }
+    let preview = args
+        .windows(2)
+        .find(|a| a[0] == "--preview-dir")
+        .map(|a| std::path::PathBuf::from(&a[1]));
+    let activation = preview.is_none().then(platform::Activation::new).flatten();
+    let _instance = if preview.is_none() {
+        use windows::{
+            Win32::{Foundation::*, System::Threading::CreateMutexW},
+            core::w,
+        };
+        let instance = unsafe { CreateMutexW(None, false, w!("Local\\NotchRust.Desktop.0.2")) };
+        match instance {
+            Ok(handle) if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS => Some(handle),
+            Ok(handle) => {
+                if !activation.as_ref().is_some_and(|a| a.restore()) {
+                    unsafe {
+                        use windows::Win32::UI::WindowsAndMessaging::*;
+                        MessageBoxW(
+                            None,
+                            w!(
+                                "An older Notch is still running. Quit it from its system-tray menu, then open this updated version."
+                            ),
+                            w!("Open updated Notch"),
+                            MB_OK | MB_ICONINFORMATION,
+                        );
+                    }
+                }
+                unsafe {
+                    let _ = CloseHandle(handle);
+                }
+                return;
+            }
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let root = if let Some(path) = &preview {
+        path.join("fixture-data")
+    } else {
+        match storage::resolve() {
+            Ok(root) => root,
+            Err(error) => {
+                startup_message(&error);
+                return;
+            }
+        }
+    };
+    if preview.is_none() {
+        if let Some(source) = args.windows(2).find(|a| a[0] == "--import-data") {
+            if let Err(error) = storage::import(std::path::Path::new(&source[1]), &root) {
+                startup_message(&error);
+                return;
+            }
+        }
+    }
+    let scale = platform::primary_scale();
+    let canvas = layout::NotchLayout::viewport([
+        platform::primary_width() / scale,
+        platform::primary_height() / scale,
+    ]);
+    let position = if preview.is_some() {
+        egui::pos2(-3000.0, -3000.0)
+    } else {
+        egui::pos2((platform::primary_width() / scale - canvas[0]) / 2.0, 0.0)
+    };
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size(canvas)
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_always_on_top()
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(false)
+            .with_drag_and_drop(true)
+            .with_position(position),
+        renderer: eframe::Renderer::Glow,
+        vsync: true,
+        persist_window: false,
+        ..Default::default()
+    };
+    if let Err(error) = eframe::run_native(
+        "Notch Rust",
+        options,
+        Box::new(move |cc| Ok(Box::new(ui::Notch::new(cc, root, preview)))),
+    ) {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(folder) = exe.parent() {
+                let _ = std::fs::write(folder.join("notch-startup-error.txt"), error.to_string());
+            }
+        }
+    }
+}
+
+fn startup_message(message: &str) {
+    use windows::{
+        Win32::UI::WindowsAndMessaging::*,
+        core::{PCWSTR, w},
+    };
+    let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(text.as_ptr()),
+            w!("Notch"),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
