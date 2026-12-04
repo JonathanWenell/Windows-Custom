@@ -1,3 +1,11 @@
+0.35.0 · Clearer conversations
+
+- AI chat fills the notch, with a pinned compact composer, no transcript container or message copy buttons, and no repeated helper footers. Model/effort controls adapt to the available width; the sidebar uses readable two-line conversation names.
+- Replies render structured Markdown, selectable syntax-coloured code, tables, lists and highlighted links. Colouring stays off the UI thread; streamed unfinished code fences remain readable.
+- Local conversations use provider titles or meaningful prompts instead of session identifiers. PC and saved readers share the same presentation.
+- Overview combines connected AI providers, colour-coded quotas, activity and observed model tokens. Independent background account checks preserve the current chat and drafts. Provider details retain current-chat and specific-chat scopes.
+- Usage calculations distinguish reported API spend, provider estimates and current list-rate token value. Resumed/forked histories are deduplicated; independent sessions remain separate. Cached reads/writes, speed and context tiers are accounted for when known. Missing categories show ranges, and incomplete or unpriced history stays visible.
+
 0.34.0 · Room to read
 
 - The AI conversation is integrated into the notch surface. The rounded inner chat container, message copy buttons, repeated sender labels, Conversations heading and persistent helper footers are removed. Text remains selectable for copying.

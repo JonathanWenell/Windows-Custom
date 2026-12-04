@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ai;
 mod ai_account_data;
+mod ai_all_usage;
 mod ai_archive;
 mod ai_chat_ui;
 mod ai_claude;
@@ -13,9 +14,13 @@ mod ai_http;
 mod ai_import;
 mod ai_local;
 mod ai_log_usage;
+mod ai_markdown;
 mod ai_overview;
+mod ai_refresh;
 mod ai_saved_view;
 mod ai_spending;
+mod ai_syntax;
+mod ai_titles;
 mod ai_usage;
 mod ai_view;
 mod ai_workspace;
@@ -103,7 +108,9 @@ fn main() {
             ctx: egui::Context::default(),
             cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
-        let result = ai_codex::account(&ai::Preferences::default(), &root, &sink);
+        let mut prefs = ai::Preferences::default();
+        prefs.history_limit = 100;
+        let result = ai_codex::account(&prefs, &root, &sink);
         let mut ready = None;
         let mut live = false;
         let mut limits = 0;
@@ -111,12 +118,24 @@ fn main() {
         let mut models = 0;
         let mut desktop_engine = false;
         let mut cost_records = 0;
+        let mut provider_values = 0;
+        let mut partial_histories = 0;
+        let mut price_range = None;
         let mut cost_available = 0;
         let mut capabilities = 0;
         for event in rx.try_iter() {
             match event {
                 ai::Event::Account(a) => {
                     cost_records = a.chats.len();
+                    provider_values = a.chats.iter().filter(|c| c.estimated_usd.is_some()).count();
+                    partial_histories = a.chats.iter().filter(|c| c.incomplete).count();
+                    let summary = ai_cost::Summary::from_chats(&a.chats);
+                    price_range = Some((
+                        summary.low,
+                        summary.high,
+                        summary.known_chats,
+                        summary.partial_chats,
+                    ));
                     cost_available = a
                         .chats
                         .iter()
@@ -136,7 +155,7 @@ fn main() {
                 _ => {}
             }
         }
-        let value = serde_json::json!({"cost_records":cost_records,"priced_chats":cost_available,"effort_models":capabilities,"version":releases::VERSION,"passed":result.is_ok(),"ready":ready,"live_account":live,"limits_returned":limits,"daily_buckets_returned":days,"models_returned":models,"desktop_engine_found":desktop_engine,"generation_requested":false,"reset_consumed":false,"auth_tokens_read_by_notch":false,"error":result.err()});
+        let value = serde_json::json!({"cost_records":cost_records,"provider_value_records":provider_values,"partial_histories":partial_histories,"token_value_range":price_range,"priced_chats":cost_available,"effort_models":capabilities,"version":releases::VERSION,"passed":result.is_ok(),"ready":ready,"live_account":live,"limits_returned":limits,"daily_buckets_returned":days,"models_returned":models,"desktop_engine_found":desktop_engine,"generation_requested":false,"reset_consumed":false,"auth_tokens_read_by_notch":false,"error":result.err()});
         let _ = std::fs::write(report_path, serde_json::to_vec_pretty(&value).unwrap());
         return;
     }
@@ -180,10 +199,20 @@ fn main() {
                 _ => {}
             }
         }
-        let codex = ai_local::scan(ai::Provider::Codex)
-            .map(|v| v.len())
-            .unwrap_or(0);
-        let value = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"passed":result.is_ok(),"claude_connected":ready,"claude_models":models,"effort_models":efforts,"claude_local_chats":chats,"claude_priced_chats":priced,"codex_local_chats":codex,"generation_requested":false,"credentials_read_by_notch":false,"provider_history_modified":false});
+        let codex = ai_local::scan(ai::Provider::Codex).unwrap_or_default();
+        let codex_count = codex.len();
+        let readable_titles = codex
+            .iter()
+            .filter(|c| !c.title.starts_with("Chat 01"))
+            .count();
+        let names = ai_local::root(ai::Provider::Codex)
+            .map(|p| ai_titles::index(ai::Provider::Codex, &p))
+            .unwrap_or_default();
+        let native_titles = codex
+            .iter()
+            .filter(|c| names.get(&c.id) == Some(&c.title))
+            .count();
+        let value = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"passed":result.is_ok(),"claude_connected":ready,"claude_models":models,"effort_models":efforts,"claude_local_chats":chats,"claude_priced_chats":priced,"codex_local_chats":codex_count,"readable_codex_titles":readable_titles,"native_title_matches":native_titles,"generation_requested":false,"credentials_read_by_notch":false,"provider_history_modified":false});
         let _ = std::fs::write(path, serde_json::to_vec_pretty(&value).unwrap());
         std::process::exit(if result.is_ok() { 0 } else { 1 });
     }

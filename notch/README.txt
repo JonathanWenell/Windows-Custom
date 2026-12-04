@@ -1,4 +1,4 @@
-WINDOWS CUSTOM · NOTCH 0.34.0 — Rust desktop companion for Windows
+WINDOWS CUSTOM · NOTCH 0.35.0 — Rust desktop companion for Windows
 
 RUN
 Double-click Run.cmd. It opens the current build, refreshes the stable Notch.exe
@@ -9,6 +9,12 @@ You can also use the per-user Windows installer and its Start menu shortcut.
 No .NET runtime, browser, web server or account is required to run Notch.
 
 WHAT'S NEW
+0.35 adds structured AI replies: headings, lists, links, tables and coloured code.
+The chat fills the notch with a pinned composer and a quieter two-line chat list.
+Overview brings connected providers together with distinct colours. Usage values
+separate provider-reported spend from estimates, with ranges and coverage where
+metadata is incomplete. Native conversation titles replace session identifiers.
+
 0.34 integrates AI conversations into the notch with a full-height transcript,
 compact pinned composer, denser sidebar and quieter controls. Copy message text
 by selecting it; copy buttons and repeated helper labels are removed. PC and saved
@@ -355,3 +361,51 @@ verifies that inactive volume/mute writes are blocked. No stream starts.
 owned by Notch. It checks read/write confirmation and rejects disabled controls. It
 does not touch Spotify, real audio levels, the clipboard, cursor or keyboard focus.
 See verification.txt in the packaged folder for results and practical test limits.
+
+
+pulldown-cmark-0.13.6
+The MIT License
+
+Copyright 2015 Google Inc. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
+syntect-5.3.0
+MIT License
+
+Copyright (c) 2017 Tristan Hume, Keith Hall, Google Inc and other contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

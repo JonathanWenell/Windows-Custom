@@ -1,7 +1,31 @@
 use crate::ai::*;
 use egui::RichText;
 pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
-    let mut refresh = false;
+    if !panel.overview_checked && !preview {
+        panel.refresh_all(prefs, ui.ctx().clone());
+    }
+    if let Some(provider) = panel.overview_provider {
+        ui.horizontal(|ui| {
+            if ui.button("‹ All providers").clicked() {
+                panel.overview_provider = None;
+            }
+            ui.label(
+                RichText::new(provider.label())
+                    .strong()
+                    .color(crate::ai_dashboard::provider_color(provider)),
+            );
+        });
+        ui.add_space(10.);
+        let mut detail = prefs.clone();
+        detail.provider = provider;
+        provider_detail(ui, panel, &mut detail, preview);
+        prefs.scope_thread = detail.scope_thread;
+        prefs.history_limit = detail.history_limit;
+    } else {
+        crate::ai_all_usage::show(ui, panel, prefs, preview);
+    }
+}
+fn provider_detail(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
     ui.horizontal_wrapped(|ui| {
         if ui
             .selectable_label(
@@ -14,7 +38,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
             )
             .clicked()
         {
-            refresh = prefs.scope_thread.take().is_some();
+            prefs.scope_thread = None;
             panel.overview_notch = false;
             panel.overview_archive = None;
         }
@@ -55,7 +79,6 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
                             prefs.scope_thread = Some(chat.id.clone());
                             panel.overview_notch = false;
                             panel.overview_archive = None;
-                            refresh = true;
                         }
                     }
                 });
@@ -73,17 +96,8 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
         });
     }
     ui.add_space(9.);
-    if refresh && !preview {
-        panel.refresh(prefs, ui.ctx().clone());
-    }
     let session = &panel.conversations[prefs.provider.index()];
-    let mut view = Conversation {
-        usage: session.usage.clone(),
-        account: session.account.clone(),
-        models: session.models.clone(),
-        metrics: session.metrics.clone(),
-        ..Default::default()
-    };
+    let mut view = scoped_view(session, prefs.scope_thread.as_deref());
     let mut scope = if prefs.scope_thread.is_some() {
         "Selected chat"
     } else {
@@ -200,5 +214,65 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
     if !panel.connection_note.is_empty() {
         ui.add_space(8.);
         ui.add(egui::Label::new(RichText::new(&panel.connection_note).small()).wrap());
+    }
+}
+fn scoped_view(session: &Conversation, selected: Option<&str>) -> Conversation {
+    let mut view = Conversation {
+        usage: session.usage.clone(),
+        account: session.account.clone(),
+        models: session.models.clone(),
+        metrics: session.metrics.clone(),
+        ..Default::default()
+    };
+    view.account.selected_chat = selected.and_then(|id| {
+        session
+            .account
+            .chats
+            .iter()
+            .find(|chat| chat.id == id)
+            .cloned()
+    });
+    view
+}
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+    #[test]
+    fn selecting_chat_usage_preserves_the_account_snapshot_and_combined_totals() {
+        let session = Conversation {
+            account: Account {
+                chats: vec![
+                    ChatUsage {
+                        id: "one".into(),
+                        estimated_usd: Some(2.),
+                        ..Default::default()
+                    },
+                    ChatUsage {
+                        id: "two".into(),
+                        estimated_usd: Some(3.),
+                        ..Default::default()
+                    },
+                ],
+                days: vec![Daily {
+                    date: "2026-12-04".into(),
+                    tokens: 500,
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let selected = scoped_view(&session, Some("one"));
+        assert_eq!(
+            selected.account.selected_chat.unwrap().estimated_usd,
+            Some(2.)
+        );
+        assert!(session.account.selected_chat.is_none());
+        assert_eq!(
+            crate::ai_cost::Summary::from_chats(&session.account.chats).low,
+            5.
+        );
+        let all = scoped_view(&session, None);
+        assert_eq!(all.account.days[0].tokens, 500);
+        assert_eq!(all.account.chats.len(), 2);
     }
 }

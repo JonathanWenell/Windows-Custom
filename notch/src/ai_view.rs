@@ -8,6 +8,8 @@ fn note(ui: &mut egui::Ui, text: impl Into<String>) {
 pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
     let bounds = ui.available_rect_before_wrap();
     ui.ctx().data_mut(|d| {
+        d.insert_temp(egui::Id::new("ai-render-preview"), preview);
+        d.insert_temp(egui::Id::new("ai-syntax-pending"), false);
         d.insert_temp(egui::Id::new("ai-pane-rect"), bounds);
         d.remove::<egui::Rect>(egui::Id::new("ai-transcript-rect"));
         d.remove::<egui::Rect>(egui::Id::new("ai-composer-rect"));
@@ -27,23 +29,36 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
     widgets.active.corner_radius = egui::CornerRadius::same(7);
     let wide = ui.available_width() >= 640.;
     ui.horizontal(|ui| {
-        provider_mark(ui, prefs.provider, 24.);
-        ui.add_enabled_ui(!panel.busy(), |ui| {
-            egui::ComboBox::from_id_salt("ai-provider")
-                .selected_text(prefs.provider.label())
-                .width(112.)
-                .show_ui(ui, |ui| {
-                    for provider in Provider::ALL {
-                        ui.selectable_value(&mut prefs.provider, provider, provider.label());
-                    }
-                });
-        });
+        if panel.page == Page::Usage {
+            ui.label(RichText::new("All AI").size(14.).strong());
+            for provider in crate::ai_all_usage::providers(panel) {
+                let (r, _) = ui.allocate_exact_size(vec2(8., 24.), egui::Sense::hover());
+                ui.painter().circle_filled(
+                    r.center(),
+                    3.,
+                    crate::ai_dashboard::provider_color(provider),
+                );
+            }
+            ui.add_space(12.);
+        } else {
+            provider_mark(ui, prefs.provider, 24.);
+            ui.add_enabled_ui(!panel.busy(), |ui| {
+                egui::ComboBox::from_id_salt("ai-provider")
+                    .selected_text(prefs.provider.label())
+                    .width(112.)
+                    .show_ui(ui, |ui| {
+                        for provider in Provider::ALL {
+                            ui.selectable_value(&mut prefs.provider, provider, provider.label());
+                        }
+                    });
+            });
+        }
         if wide {
             ui.add_space(10.);
             navigation(ui, panel);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if panel.busy() {
+            if panel.busy() || panel.refreshes.checking(prefs.provider) {
                 ui.spinner();
             } else if panel.page != Page::Chat
                 && ui
@@ -52,13 +67,18 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
                     .clicked()
                 && !preview
             {
-                panel.refresh(prefs, ui.ctx().clone());
-            } else {
+                if panel.page == Page::Usage {
+                    panel.refresh_all(prefs, ui.ctx().clone());
+                } else {
+                    panel.refresh(prefs, ui.ctx().clone());
+                }
+            } else if panel.page != Page::Usage {
                 let session = &panel.conversations[prefs.provider.index()];
-                let ready = session.account.ready == Some(true) && session.error.is_empty();
+                let ready = session.account.ready == Some(true)
+                    && panel.refreshes.errors[prefs.provider.index()].is_empty();
                 let label = if ready {
                     "Connected"
-                } else if !session.error.is_empty() {
+                } else if !panel.refreshes.errors[prefs.provider.index()].is_empty() {
                     "Needs attention"
                 } else {
                     "Connection"
@@ -145,6 +165,7 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
             .iter()
             .map(|m| (m.role, m.content.as_str())),
         true,
+        prefs.provider,
     );
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new("ai-transcript-rect"), viewport));
@@ -450,6 +471,9 @@ fn connections(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, pr
     let session = &panel.conversations[prefs.provider.index()];
     if !session.account.status.is_empty() {
         note(ui, &session.account.status);
+    }
+    if !panel.refreshes.errors[prefs.provider.index()].is_empty() {
+        note(ui, &panel.refreshes.errors[prefs.provider.index()]);
     }
     if !session.error.is_empty() {
         note(ui, &session.error);

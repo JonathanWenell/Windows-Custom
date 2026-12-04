@@ -5,6 +5,14 @@ const TEXT: Color32 = Color32::from_rgb(232, 232, 235);
 const MUTED: Color32 = Color32::from_rgb(151, 151, 158);
 const SURFACE: Color32 = Color32::from_rgb(18, 18, 20);
 const BLUE: Color32 = Color32::from_rgb(133, 151, 220);
+pub fn provider_color(provider: Provider) -> Color32 {
+    match provider {
+        Provider::Codex => Color32::from_rgb(126, 163, 242),
+        Provider::Claude => Color32::from_rgb(206, 143, 113),
+        Provider::OpenRouter => Color32::from_rgb(174, 151, 233),
+        Provider::Local => Color32::from_rgb(133, 193, 157),
+    }
+}
 pub fn card<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()
         .fill(SURFACE)
@@ -19,12 +27,7 @@ pub fn card<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
 pub fn provider_mark(ui: &mut egui::Ui, p: Provider, size: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     let c = r.center();
-    let color = match p {
-        Provider::Codex => Color32::from_gray(211),
-        Provider::Claude => Color32::from_rgb(197, 134, 108),
-        Provider::OpenRouter => BLUE,
-        Provider::Local => Color32::from_rgb(145, 186, 164),
-    };
+    let color = provider_color(p);
     ui.painter().rect_filled(r, 9, Color32::from_gray(27));
     if p == Provider::Claude {
         for i in 0..10 {

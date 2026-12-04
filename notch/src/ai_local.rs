@@ -82,13 +82,21 @@ fn files(root: &Path, depth: usize, seen: &mut usize, out: &mut Vec<PathBuf>) {
         }
     }
 }
-fn lines(path: &Path, budget: &mut u64, mut visit: impl FnMut(Value)) -> Result<bool, String> {
+fn lines(path: &Path, budget: &mut u64, visit: impl FnMut(Value)) -> Result<bool, String> {
+    lines_cap(path, budget, 64 * 1024 * 1024, visit)
+}
+fn lines_cap(
+    path: &Path,
+    budget: &mut u64,
+    max_file: u64,
+    mut visit: impl FnMut(Value),
+) -> Result<bool, String> {
     let file = std::fs::File::open(path).map_err(|_| "Couldn’t open this local chat.")?;
     let size = file
         .metadata()
         .map_err(|_| "Couldn’t inspect this chat.")?
         .len();
-    let cap = size.min(*budget).min(64 * 1024 * 1024);
+    let cap = size.min(*budget).min(max_file);
     *budget = budget.saturating_sub(cap);
     let mut reader = BufReader::new(file.take(cap));
     let mut limited = cap < size;
@@ -169,6 +177,13 @@ pub fn scan_root(provider: Provider, root: &Path) -> Result<Vec<LocalChat>, Stri
     let mut budget = 192 * 1024 * 1024;
     let mut result = vec![];
     let mut global_requests: HashMap<String, UsageGroup> = HashMap::new();
+    let mut names = crate::ai_titles::index(provider, root);
+    if provider == Provider::Claude {
+        let parents: HashSet<_> = paths.iter().filter_map(|p| p.parent()).collect();
+        for parent in parents {
+            names.extend(crate::ai_titles::claude_index(parent));
+        }
+    }
     for path in paths {
         if budget == 0 {
             break;
@@ -178,102 +193,142 @@ pub fn scan_root(provider: Provider, root: &Path) -> Result<Vec<LocalChat>, Stri
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
+        if provider == Provider::Codex {
+            if let Some(candidate) = id.get(id.len().saturating_sub(36)..) {
+                if candidate.len() == 36
+                    && candidate.bytes().enumerate().all(|(i, b)| {
+                        if [8, 13, 18, 23].contains(&i) {
+                            b == b'-'
+                        } else {
+                            b.is_ascii_hexdigit()
+                        }
+                    })
+                {
+                    id = candidate.into();
+                }
+            }
+        }
         let mut title = String::new();
         let mut proj = String::new();
         let mut requests: HashMap<String, UsageGroup> = HashMap::new();
         let mut dates: HashMap<String, String> = HashMap::new();
-        lines(&path, &mut budget, |v| {
-            if provider == Provider::Claude {
-                if let Some(s) = v["sessionId"].as_str() {
-                    id = s.into();
-                }
-                if proj.is_empty() {
-                    proj = project(&v["cwd"]);
-                }
-                if let Some(t) = v["aiTitle"].as_str().or_else(|| v["customTitle"].as_str()) {
-                    title = t.chars().take(100).collect();
-                }
-                if title.is_empty() && v["type"] == "user" {
-                    let text = plain(&v["message"]["content"]);
-                    if !text.starts_with('<') {
-                        title = text.lines().next().unwrap_or("").chars().take(80).collect();
-                    }
-                }
-                if v["type"] == "assistant" {
-                    let m = &v["message"];
-                    let u = &m["usage"];
-                    let Some(model) = m["model"].as_str().filter(|s| !s.starts_with('<')) else {
-                        return;
-                    };
-                    let Some(key) = m["id"].as_str().or_else(|| v["requestId"].as_str()) else {
-                        return;
-                    };
-                    let (Some(input), Some(output), Some(cached), Some(writes)) = (
-                        u["input_tokens"].as_u64(),
-                        u["output_tokens"].as_u64(),
-                        u["cache_read_input_tokens"].as_u64(),
-                        u["cache_creation_input_tokens"].as_u64(),
-                    ) else {
-                        return;
-                    };
-                    let request_key = format!("{key}|{model}");
-                    if let Some(date) = v["timestamp"]
-                        .as_str()
-                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                    {
-                        dates.insert(
-                            request_key.clone(),
-                            date.with_timezone(&chrono::Local)
-                                .format("%Y-%m-%d")
-                                .to_string(),
-                        );
-                    }
-                    let g = requests.entry(request_key).or_insert_with(|| UsageGroup {
-                        model: model.into(),
-                        ..Default::default()
-                    });
-                    g.input = g
-                        .input
-                        .max(input.saturating_add(cached).saturating_add(writes));
-                    g.output = g.output.max(output);
-                    g.cached = g.cached.max(cached);
-                    g.cache_write = g.cache_write.max(writes);
-                    g.cache_write_1h = g.cache_write_1h.max(
-                        u.pointer("/cache_creation/ephemeral_1h_input_tokens")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(0),
-                    );
-                    g.speed = u["speed"].as_str().unwrap_or("").into();
-                }
+        lines_cap(
+            &path,
+            &mut budget,
+            if provider == Provider::Codex {
+                512 * 1024
             } else {
-                if v["type"] == "session_meta" {
-                    if let Some(s) = v["payload"]["id"].as_str() {
+                64 * 1024 * 1024
+            },
+            |v| {
+                if provider == Provider::Claude {
+                    if let Some(s) = v["sessionId"].as_str() {
                         id = s.into();
                     }
-                    proj = project(&v["payload"]["cwd"]);
+                    if proj.is_empty() {
+                        proj = project(&v["cwd"]);
+                    }
+                    if let Some(t) = v["aiTitle"].as_str().or_else(|| v["customTitle"].as_str()) {
+                        title = t.chars().take(100).collect();
+                    }
+                    if v["type"] == "summary" {
+                        if let Some(name) = v["summary"].as_str().and_then(crate::ai_titles::clean)
+                        {
+                            title = name;
+                        }
+                    }
+                    if title.is_empty() && v["type"] == "user" {
+                        let text = plain(&v["message"]["content"]);
+                        title = crate::ai_titles::clean(&text).unwrap_or_default();
+                    }
+                    if v["type"] == "assistant" {
+                        let m = &v["message"];
+                        let u = &m["usage"];
+                        let Some(model) = m["model"].as_str().filter(|s| !s.starts_with('<'))
+                        else {
+                            return;
+                        };
+                        let Some(key) = m["id"].as_str().or_else(|| v["requestId"].as_str()) else {
+                            return;
+                        };
+                        let (Some(input), Some(output), Some(cached), Some(writes)) = (
+                            u["input_tokens"].as_u64(),
+                            u["output_tokens"].as_u64(),
+                            u["cache_read_input_tokens"].as_u64(),
+                            u["cache_creation_input_tokens"].as_u64(),
+                        ) else {
+                            return;
+                        };
+                        let request_key = format!("{key}|{model}");
+                        if let Some(date) = v["timestamp"]
+                            .as_str()
+                            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                        {
+                            dates.insert(
+                                request_key.clone(),
+                                date.with_timezone(&chrono::Local)
+                                    .format("%Y-%m-%d")
+                                    .to_string(),
+                            );
+                        }
+                        let g = requests.entry(request_key).or_insert_with(|| UsageGroup {
+                            model: model.into(),
+                            ..Default::default()
+                        });
+                        g.cache_write_known = true;
+                        g.cache_ttl_known |= writes == 0
+                            || u.pointer("/cache_creation/ephemeral_1h_input_tokens")
+                                .and_then(Value::as_u64)
+                                .is_some();
+                        g.input = g
+                            .input
+                            .max(input.saturating_add(cached).saturating_add(writes));
+                        g.output = g.output.max(output);
+                        g.cached = g.cached.max(cached);
+                        g.cache_write = g.cache_write.max(writes);
+                        g.cache_write_1h = g.cache_write_1h.max(
+                            u.pointer("/cache_creation/ephemeral_1h_input_tokens")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0),
+                        );
+                        g.speed = u["speed"].as_str().unwrap_or("").into();
+                    }
+                } else {
+                    if v["type"] == "session_meta" {
+                        if let Some(s) = v["payload"]["id"].as_str() {
+                            id = s.into();
+                        }
+                        proj = project(&v["payload"]["cwd"]);
+                    }
+                    if title.is_empty()
+                        && v["type"] == "event_msg"
+                        && v["payload"]["type"] == "user_message"
+                    {
+                        title =
+                            crate::ai_titles::clean(v["payload"]["message"].as_str().unwrap_or(""))
+                                .unwrap_or_default();
+                    }
+                    if title.is_empty()
+                        && v["type"] == "response_item"
+                        && v["payload"]["type"] == "message"
+                        && v["payload"]["role"] == "user"
+                    {
+                        title = crate::ai_titles::clean(&plain(&v["payload"]["content"]))
+                            .unwrap_or_default();
+                    }
                 }
-                if title.is_empty()
-                    && v["type"] == "event_msg"
-                    && v["payload"]["type"] == "user_message"
-                {
-                    title = v["payload"]["message"]
-                        .as_str()
-                        .unwrap_or("")
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .chars()
-                        .take(80)
-                        .collect();
-                }
-            }
-        })?;
+            },
+        )?;
+        if let Some(name) = names.get(&id) {
+            title = name.clone();
+        }
         if title.trim().is_empty() {
-            title = format!("Chat {}", id.chars().take(8).collect::<String>());
+            title = crate::ai_titles::fallback(&proj);
         }
         let mut groups: Vec<UsageGroup> = vec![];
         let mut days: Vec<Daily> = vec![];
         for (key, mut g) in requests {
+            g.long_context = Some(crate::ai_cost::long_prompt(&g.model, g.input));
             let old = global_requests.entry(key.clone()).or_default();
             let full = g.clone();
             g.input = full.input.saturating_sub(old.input);
@@ -300,13 +355,14 @@ pub fn scan_root(provider: Provider, root: &Path) -> Result<Vec<LocalChat>, Stri
                     });
                 }
             }
-            if let Some(old) = groups
-                .iter_mut()
-                .find(|x| x.model == g.model && x.speed == g.speed)
-            {
+            if let Some(old) = groups.iter_mut().find(|x| {
+                x.model == g.model && x.speed == g.speed && x.long_context == g.long_context
+            }) {
                 old.input = old.input.saturating_add(g.input);
                 old.output = old.output.saturating_add(g.output);
                 old.cached = old.cached.saturating_add(g.cached);
+                old.cache_write_known &= g.cache_write_known;
+                old.cache_ttl_known &= g.cache_ttl_known;
                 old.cache_write = old.cache_write.saturating_add(g.cache_write);
                 old.cache_write_1h = old.cache_write_1h.saturating_add(g.cache_write_1h);
             } else {
@@ -329,15 +385,14 @@ pub fn scan_root(provider: Provider, root: &Path) -> Result<Vec<LocalChat>, Stri
         };
         if let Some(existing) = result.iter_mut().find(|c: &&mut LocalChat| c.id == id) {
             for g in usage.groups {
-                if let Some(old) = existing
-                    .usage
-                    .groups
-                    .iter_mut()
-                    .find(|x| x.model == g.model && x.speed == g.speed)
-                {
+                if let Some(old) = existing.usage.groups.iter_mut().find(|x| {
+                    x.model == g.model && x.speed == g.speed && x.long_context == g.long_context
+                }) {
                     old.input = old.input.saturating_add(g.input);
                     old.output = old.output.saturating_add(g.output);
                     old.cached = old.cached.saturating_add(g.cached);
+                    old.cache_write_known &= g.cache_write_known;
+                    old.cache_ttl_known &= g.cache_ttl_known;
                     old.cache_write = old.cache_write.saturating_add(g.cache_write);
                     old.cache_write_1h = old.cache_write_1h.saturating_add(g.cache_write_1h);
                 } else {

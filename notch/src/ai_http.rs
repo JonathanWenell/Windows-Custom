@@ -256,6 +256,8 @@ fn openrouter_account(value: &Value) -> Result<Account, String> {
         status: "OpenRouter connected".into(),
         ready: Some(true),
         source: "Live OpenRouter key / effective budget".into(),
+        reported_spend: data["usage"].as_f64().filter(|v| v.is_finite() && *v >= 0.),
+        spend_scope: "This API key · all time · excludes external BYOK charges".into(),
         observed: Some(chrono::Utc::now().timestamp()),
         limits: vec![Limit {
             label: if budget.is_some() {
@@ -276,6 +278,19 @@ fn openrouter_account(value: &Value) -> Result<Account, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn key_spend_is_reported_directly_and_external_byok_is_not_added() {
+        let account = openrouter_account(
+            &json!({"data":{"usage":18.75,"byok_usage":91.5,"limit":100,"limit_remaining":81.25}}),
+        )
+        .unwrap();
+        assert_eq!(account.reported_spend, Some(18.75));
+        assert!(account.spend_scope.contains("API key"));
+        let zero = openrouter_account(&json!({"data":{"usage":0}})).unwrap();
+        assert_eq!(zero.reported_spend, Some(0.));
+        let unknown = openrouter_account(&json!({"data":{}})).unwrap();
+        assert_eq!(unknown.reported_spend, None);
+    }
     fn sink() -> (Sink, std::sync::mpsc::Receiver<Event>) {
         let (tx, rx) = std::sync::mpsc::channel();
         (

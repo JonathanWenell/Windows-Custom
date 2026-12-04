@@ -40,7 +40,7 @@ pub fn effort(ui: &mut egui::Ui, panel: &Panel, prefs: &mut Preferences) {
     ui.horizontal(|ui| {
         ui.add_enabled_ui(!panel.busy() && !options.is_empty(), |ui| {
             egui::ComboBox::from_id_salt("ai-effort")
-                .width(108.)
+                .width(ui.available_width().clamp(62., 108.))
                 .selected_text(if chosen.is_empty() {
                     "Effort · default"
                 } else {
@@ -104,6 +104,7 @@ pub fn reader(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, pre
         ("saved-chat-content", chat.id),
         messages,
         false,
+        chat.provider,
     );
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new("ai-transcript-rect"), viewport));
@@ -129,6 +130,7 @@ pub fn reader(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, pre
             if ui.button("View usage").clicked() {
                 prefs.provider = chat.provider;
                 panel.overview_notch = true;
+                panel.overview_provider = Some(chat.provider);
                 panel.overview_archive = Some(chat.id);
                 panel.page = Page::Usage;
                 ui.close();

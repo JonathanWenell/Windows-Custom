@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 try {
     $candidates = @(
-        (Join-Path $PSScriptRoot 'Notch-v0.34.0.exe'),
+        (Join-Path $PSScriptRoot 'Notch-v0.35.0.exe'),
         (Join-Path $PSScriptRoot 'portable-rust/Notch.exe'),
         (Join-Path $PSScriptRoot 'Notch.exe')
     )

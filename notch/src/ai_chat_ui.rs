@@ -124,7 +124,13 @@ pub fn icon_button(
     crate::polish::focus(ui, &response, 7.);
     response.on_hover_text(hint)
 }
-pub fn message(ui: &mut egui::Ui, user: bool, content: &str) {
+pub fn message(
+    ui: &mut egui::Ui,
+    user: bool,
+    content: &str,
+    provider: crate::ai::Provider,
+    label: bool,
+) {
     if content.is_empty() {
         return;
     }
@@ -137,31 +143,27 @@ pub fn message(ui: &mut egui::Ui, user: bool, content: &str) {
                 .inner_margin(egui::Margin::symmetric(10, 8))
                 .show(ui, |ui| {
                     ui.set_max_width((width - 20.).max(1.));
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(content)
-                                .size(TEXT_SIZE)
-                                .color(TEXT)
-                                .line_height(Some(20.)),
-                        )
-                        .wrap()
-                        .selectable(true),
-                    );
+                    ui.vertical(|ui| {
+                        if label {
+                            ui.label(RichText::new("You").size(11.).strong().color(MUTED));
+                        }
+                        crate::ai_markdown::show(ui, content);
+                    });
                 });
         });
     } else {
-        ui.add(
-            egui::Label::new(
-                RichText::new(content)
-                    .size(TEXT_SIZE)
-                    .color(TEXT)
-                    .line_height(Some(21.)),
-            )
-            .wrap()
-            .selectable(true),
-        );
+        if label {
+            ui.label(
+                RichText::new(provider.label())
+                    .size(12.)
+                    .strong()
+                    .color(crate::ai_dashboard::provider_color(provider)),
+            );
+            ui.add_space(3.);
+        }
+        crate::ai_markdown::show(ui, content);
     }
-    ui.add_space(12.);
+    ui.add_space(10.);
 }
 pub fn transcript<'a>(
     ui: &mut egui::Ui,
@@ -169,21 +171,30 @@ pub fn transcript<'a>(
     id: impl std::hash::Hash,
     messages: impl IntoIterator<Item = (&'a str, &'a str)>,
     stick: bool,
+    provider: crate::ai::Provider,
 ) -> Rect {
     let mut pane = child(ui, rect, "transcript-pane");
-    let result = egui::ScrollArea::vertical()
+    let mut scroll = egui::ScrollArea::vertical()
         .id_salt(id)
         .max_height(rect.height().max(0.))
         .min_scrolled_height(0.)
         .auto_shrink([false, false])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .stick_to_bottom(stick)
-        .show(&mut pane, |ui| {
-            ui.set_width(rect.width());
-            for (role, text) in messages {
-                message(ui, role == "user", text);
-            }
-        });
+        .stick_to_bottom(stick);
+    if ui.ctx().data(|d| {
+        d.get_temp::<bool>(egui::Id::new("ai-preview-transcript-top"))
+            .unwrap_or(false)
+    }) {
+        scroll = scroll.vertical_scroll_offset(0.);
+    }
+    let result = scroll.show(&mut pane, |ui| {
+        ui.set_width(rect.width());
+        let mut previous = None;
+        for (role, text) in messages {
+            message(ui, role == "user", text, provider, previous != Some(role));
+            previous = Some(role);
+        }
+    });
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new("ai-scroll-offset"), result.state.offset.y));
     result.inner_rect

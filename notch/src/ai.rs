@@ -167,6 +167,8 @@ pub struct Account {
     pub chats: Vec<ChatUsage>,
     pub selected_chat: Option<ChatUsage>,
     pub data_note: String,
+    pub reported_spend: Option<f64>,
+    pub spend_scope: String,
 }
 #[derive(Default, Clone, Debug)]
 pub struct UsageGroup {
@@ -177,7 +179,10 @@ pub struct UsageGroup {
     pub cache_write_1h: u64,
     pub output: u64,
     pub speed: String,
-    pub estimated_credits: u64,
+    pub long_context: Option<bool>,
+    pub cache_write_12h: u64,
+    pub cache_write_known: bool,
+    pub cache_ttl_known: bool,
 }
 #[derive(Default, Clone, Debug)]
 pub struct ChatUsage {
@@ -188,6 +193,7 @@ pub struct ChatUsage {
     pub estimated_usd: Option<f64>,
     pub native_usd: Option<f64>,
     pub groups: Vec<UsageGroup>,
+    pub incomplete: bool,
 }
 #[derive(Default, Clone)]
 pub struct ModelOption {
@@ -322,6 +328,9 @@ pub struct Panel {
     pub key_saved: bool,
     pub focus_draft: bool,
     pub checked: [bool; 4],
+    pub refreshes: crate::ai_refresh::Refreshes,
+    pub overview_checked: bool,
+    pub overview_provider: Option<Provider>,
     pub overview_notch: bool,
     pub overview_archive: Option<u64>,
     pub reset_review: bool,
@@ -358,6 +367,9 @@ impl Panel {
             key_saved,
             focus_draft: false,
             checked: [false; 4],
+            refreshes: Default::default(),
+            overview_checked: false,
+            overview_provider: None,
             overview_notch: false,
             overview_archive: None,
             reset_review: false,
@@ -457,12 +469,7 @@ impl Panel {
         }
         let now = chrono::Utc::now();
         let id = now.timestamp_micros().max(0) as u64;
-        let title = s
-            .messages
-            .iter()
-            .find(|m| m.role == "user")
-            .map(|m| m.content.chars().take(70).collect())
-            .unwrap_or_else(|| "Draft".into());
+        let title = crate::ai_titles::current(&s.messages);
         let effort: &str = match prefs.provider {
             Provider::Codex => &prefs.codex_effort,
             Provider::Claude => &prefs.claude_effort,
@@ -532,7 +539,8 @@ impl Panel {
                 )
             })
             .clone();
-        let prefs = prefs.clone();
+        let mut prefs = prefs.clone();
+        prefs.scope_thread = None;
         let root = self.root.clone();
         let Some(sink) = self.start(prefs.clone(), ctx, false) else {
             return;
@@ -580,6 +588,15 @@ impl Panel {
         Some(Sink { tx, ctx, cancel })
     }
     pub fn poll(&mut self, _ctx: &egui::Context) {
+        for (provider, event) in self.refreshes.poll() {
+            let session = &mut self.conversations[provider.index()];
+            match event {
+                Event::Account(account) => session.account = account,
+                Event::Models(models) => session.models = models,
+                Event::Capabilities(options) => session.capabilities = options,
+                _ => {}
+            }
+        }
         if let Some(event) = self.local_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.local_rx = None;
             match event {
@@ -787,20 +804,34 @@ impl Panel {
     }
     pub fn refresh(&mut self, prefs: &Preferences, ctx: egui::Context) {
         self.checked[prefs.provider.index()] = true;
-        let prefs = prefs.clone();
-        let root = self.root.clone();
-        let Some(sink) = self.start(prefs.clone(), ctx, false) else {
-            return;
-        };
-        std::thread::spawn(move || {
-            let result = match prefs.provider {
-                Provider::Codex | Provider::Claude => crate::ai_cli::account(&prefs, &root, &sink),
-                Provider::OpenRouter | Provider::Local => {
-                    crate::ai_http::account(&prefs, &root, &sink)
+        // Scope is a presentation filter. A refresh must never replace the
+        // account snapshot with metadata for just the selected conversation.
+        let mut connection = prefs.clone();
+        connection.scope_thread = None;
+        self.refreshes.start(connection, self.root.clone(), ctx);
+    }
+    pub fn refresh_all(&mut self, prefs: &Preferences, ctx: egui::Context) {
+        self.overview_checked = true;
+        for provider in Provider::ALL {
+            let mut connection = prefs.clone();
+            connection.provider = provider;
+            connection.scope_thread = None;
+            connection.history_limit = 100;
+            let configured = match provider {
+                Provider::Codex | Provider::Claude => {
+                    crate::ai_discovery::find(&connection).is_ok()
+                }
+                Provider::OpenRouter => self.key_saved,
+                Provider::Local => {
+                    self.conversations[3].account.ready == Some(true)
+                        || !prefs.local_model.is_empty()
+                        || self.checked[3]
                 }
             };
-            sink.send(Event::Finished(result));
-        });
+            if configured {
+                self.refresh(&connection, ctx.clone());
+            }
+        }
     }
     pub fn save_key(&mut self) -> Result<(), String> {
         let key = self.key_input.trim();

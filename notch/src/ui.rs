@@ -468,6 +468,32 @@ impl Notch {
                 if view.contains("long") {
                     session.messages=vec![crate::ai::Message{role:"user",content:"Can you help me make this workspace easier to read?".into()},crate::ai::Message{role:"assistant",content:"Give the conversation room to breathe. The transcript should use the available window height, with the input staying at the bottom.\n\nStart with the parts you use most. Keep your model and reasoning effort close together, and put secondary actions in a small menu. You can still change them without covering the conversation.\n\nUse the full reading surface for replies. A quiet background, clear text and consistent line spacing make a longer answer easier to follow. There is no need to repeat the provider name or a copy button above every message.\n\nYour chats stay in the sidebar on a wider notch. When the window gets narrow, open the chat list when you need it and return to the conversation after choosing one.\n\nThe composer grows for a few lines, then scrolls within its own area. That keeps a pasted paragraph from pushing the conversation out of view. Select any text to copy it.\n\nResize the notch whenever you need more space; the transcript should grow with it.".into()}];
                 }
+                if view.contains("markdown") {
+                    session.messages=vec![crate::ai::Message{role:"user",content:"Show me a clear example with code and links.".into()},crate::ai::Message{role:"assistant",content:r##"## A clearer answer
+
+The chat now supports **structured text**, *emphasis* and `inline code`.
+
+1. Read the result first.
+2. Follow the [documentation](https://example.com/docs) or open the [source file](C:/Example/project/main.rs).
+
+```rust
+fn main() {
+    let message = "Hello from Notch";
+    println!("{message}");
+}
+```
+
+> Code stays selectable, with syntax colours and a separate surface.
+
+| Feature | Status |
+| --- | --- |
+| Speaker labels | **Visible** |
+| Links | Clickable |
+| Code blocks | Highlighted |
+
+Visit https://example.com for more.
+"##.into()}];
+                }
                 if view.contains("draft") {
                     session.draft = "A long draft should stay inside the composer. ".repeat(90);
                 }
@@ -1038,6 +1064,100 @@ impl Notch {
                 }
             }
         }
+        if app
+            .preview_view
+            .as_deref()
+            .is_some_and(|v| v.contains("all-usage"))
+        {
+            app.ai.page = crate::ai::Page::Usage;
+            app.ai.overview_checked = true;
+            for provider in crate::ai::Provider::ALL {
+                let session = &mut app.ai.conversations[provider.index()];
+                let today = chrono::Local::now().date_naive();
+                session.account = crate::ai::Account {
+                    ready: Some(true),
+                    source: if provider == crate::ai::Provider::Claude {
+                        "Local Claude Code transcripts · bounded history".into()
+                    } else {
+                        "Provider-reported usage · available records".into()
+                    },
+                    observed: Some(chrono::Utc::now().timestamp()),
+                    ..Default::default()
+                };
+                if provider != crate::ai::Provider::Local {
+                    session.account.limits = vec![crate::ai::Limit {
+                        label: if provider == crate::ai::Provider::OpenRouter {
+                            "Key budget".into()
+                        } else {
+                            "Weekly".into()
+                        },
+                        used: Some(22. + provider.index() as f32 * 11.),
+                        resets: Some(chrono::Utc::now().timestamp() + 7200),
+                        ..Default::default()
+                    }];
+                }
+                if provider == crate::ai::Provider::OpenRouter {
+                    session.account.reported_spend = Some(18.75);
+                    session.account.spend_scope =
+                        "API key · all time · excludes external BYOK".into();
+                }
+                if matches!(
+                    provider,
+                    crate::ai::Provider::Codex | crate::ai::Provider::Claude
+                ) {
+                    session.account.chats = vec![crate::ai::ChatUsage {
+                        id: format!("fixture-{}", provider.index()),
+                        title: "Readable project history".into(),
+                        project: "Notch".into(),
+                        groups: vec![crate::ai::UsageGroup {
+                            model: if provider == crate::ai::Provider::Codex {
+                                "gpt-6.2-sol".into()
+                            } else {
+                                "claude-opus-5-5".into()
+                            },
+                            input: 2_000_000,
+                            cached: 1_600_000,
+                            output: 120_000,
+                            long_context: Some(false),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }];
+                }
+                session.account.days = (0..91)
+                    .filter(|i| i % 3 != provider.index() as u64 % 3)
+                    .map(|i| crate::ai::Daily {
+                        date: (today - chrono::Days::new(i)).to_string(),
+                        tokens: if i % 9 == 0 {
+                            0
+                        } else {
+                            (i + 1) * 791 * (provider.index() as u64 + 1)
+                        },
+                    })
+                    .collect();
+            }
+        }
+        if app
+            .preview_view
+            .as_deref()
+            .is_some_and(|v| v.contains("all-usage-details"))
+        {
+            app.ai.overview_provider = Some(crate::ai::Provider::Codex);
+            if app
+                .preview_view
+                .as_deref()
+                .is_some_and(|v| v.contains("selected"))
+            {
+                app.settings.ai.scope_thread = Some("fixture-0".into());
+            }
+            if app
+                .preview_view
+                .as_deref()
+                .is_some_and(|v| v.contains("notch"))
+            {
+                app.ai.overview_notch = true;
+            }
+        }
         if app.preview.is_some()
             && matches!(
                 app.preview_view.as_deref(),
@@ -1061,6 +1181,14 @@ impl Notch {
             app.island.reveal();
         }
         if app.preview.is_some() {
+            if app
+                .preview_view
+                .as_deref()
+                .is_some_and(|v| v.ends_with("-top"))
+            {
+                cc.egui_ctx
+                    .data_mut(|d| d.insert_temp(egui::Id::new("ai-preview-transcript-top"), true));
+            }
             if std::env::args().any(|arg| arg == "--preview-copy-feedback") {
                 app.copy_notice = Some(Instant::now());
                 app.selected = app.history.images.first().map(|e| e.id);
@@ -5258,6 +5386,10 @@ impl Notch {
             && self.popup_blend.velocity.abs() < 0.05
             && self.motion.height.velocity.abs() < 0.1;
         if self.preview_frames > 2
+            && (!ctx.data(|d| {
+                d.get_temp::<bool>(egui::Id::new("ai-syntax-pending"))
+                    .unwrap_or(false)
+            }) || self.preview_frames > 240)
             && !self.preview_pending
             && self.preview_stage < 79
             && (still || self.preview_stage >= 7)

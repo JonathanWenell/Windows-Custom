@@ -1,116 +1,48 @@
 use crate::ai::*;
 use crate::ai_dashboard::card;
 use egui::RichText;
-#[derive(Default)]
-struct Row {
-    name: String,
-    tokens: u64,
-    cost: f64,
-    priced: bool,
-}
 pub fn show(ui: &mut egui::Ui, chats: &[ChatUsage], selected: bool) {
-    let mut models: Vec<Row> = vec![];
-    let mut projects: Vec<Row> = vec![];
-    let mut value = 0.;
-    let mut priced = 0;
-    let mut native = 0.;
-    let mut native_count = 0;
-    for chat in chats {
-        let cost = crate::ai_cost::chat_estimate(chat);
-        if let Some(c) = cost {
-            value += c;
-            priced += 1;
-        }
-        if let Some(c) = chat.native_usd {
-            native += c;
-            native_count += 1;
-        }
-        let project = if chat.project.is_empty() {
-            "Other chats"
-        } else {
-            &chat.project
-        };
-        if !projects.iter().any(|r| r.name == project) {
-            projects.push(Row {
-                name: project.into(),
-                ..Default::default()
-            });
-        }
-        let project = projects.iter_mut().find(|r| r.name == project).unwrap();
-        if let Some(c) = cost {
-            project.cost += c;
-            project.priced = true;
-        }
-        let credits = chat
-            .groups
-            .iter()
-            .map(|g| g.estimated_credits)
-            .fold(0u64, u64::saturating_add);
-        for group in &chat.groups {
-            let name = if group.model.is_empty() {
-                "Unreported model"
-            } else {
-                &group.model
-            };
-            if !models.iter().any(|r| r.name == name) {
-                models.push(Row {
-                    name: name.into(),
-                    ..Default::default()
-                });
-            }
-            let r = models.iter_mut().find(|r| r.name == name).unwrap();
-            r.tokens = r
-                .tokens
-                .saturating_add(group.input)
-                .saturating_add(group.output);
-            let estimate = if chat.groups.len() == 1 {
-                chat.estimated_usd
-            } else if credits > 0 {
-                chat.estimated_usd
-                    .map(|v| v * group.estimated_credits as f64 / credits as f64)
-            } else {
-                None
-            }
-            .or_else(|| crate::ai_cost::estimate(group));
-            if let Some(v) = estimate {
-                r.cost += v;
-                r.priced = true;
-            }
-            project.tokens = project
-                .tokens
-                .saturating_add(group.input)
-                .saturating_add(group.output);
-        }
-    }
+    let summary = crate::ai_cost::Summary::from_chats(chats);
     card(ui, |ui| {
-        ui.label(RichText::new("API-equivalent value").size(13.).strong());
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(if priced > 0 {
-                    format!("${value:.2}")
-                } else {
-                    "—".into()
-                })
-                .size(29.),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!("{priced}/{} chats priced", chats.len()))
-                        .small()
-                        .weak(),
-                )
-                .on_hover_text(if selected {
-                    "Selected account chat"
-                } else {
-                    "Recent chats listed on this PC; missing costs are excluded"
-                });
-            });
-        });
-        ui.add(egui::Label::new(RichText::new("Estimated usage value; your subscription bill is separate.").small().weak())).on_hover_text("Uses provider dollar estimates where returned; otherwise verified standard API token prices for known models. Missing models/speed prices are excluded. Fallback excludes long-context, tool and cache-write premiums. Prices checked 3 Dec 2026. Account-wide tokens are never multiplied by a guessed price.");
-        if native_count > 0 {
+        ui.label(
+            RichText::new("API-equivalent token value")
+                .size(13.)
+                .strong(),
+        );
+        ui.label(RichText::new(summary.label()).size(29.));
+        ui.label(
+            RichText::new(format!(
+                "{} covered · {} partial · {} without a price",
+                summary.known_chats,
+                summary.partial_chats,
+                summary
+                    .chats
+                    .saturating_sub(summary.known_chats + summary.partial_chats)
+            ))
+            .small()
+            .weak(),
+        );
+        ui.add(egui::Label::new(RichText::new("Current list-rate comparison; your subscription bill is separate.").small().weak()).wrap()).on_hover_text("Provider estimates take precedence. Otherwise cached input and cache writes are priced separately, with known speed/context tiers. An interval means the context or cache-write categories are unreported; + means unpriced records remain. Rates checked 4 Dec 2026. Historical subscription charges, unreported regional premiums and tool charges are not reconstructed.");
+        let mut native = 0.;
+        let mut count = 0;
+        let mut seen = std::collections::HashSet::new();
+        for chat in chats {
+            if seen.insert(&chat.id) {
+                if let Some(value) = chat.native_usd.filter(|v| v.is_finite() && *v >= 0.) {
+                    native += value;
+                    count += 1;
+                }
+            }
+        }
+        if count > 0 {
             ui.label(
                 RichText::new(format!(
-                    "Reported API usage: ${native:.2} · {native_count} chats"
+                    "Reported API usage: ${native:.2} · {count} {}",
+                    if selected {
+                        "selected chats"
+                    } else {
+                        "listed chats"
+                    }
                 ))
                 .small()
                 .weak(),
@@ -118,35 +50,71 @@ pub fn show(ui: &mut egui::Ui, chats: &[ChatUsage], selected: bool) {
         }
     });
     ui.add_space(10.);
-    models.sort_by(|a, b| {
-        b.cost
-            .total_cmp(&a.cost)
-            .then_with(|| b.tokens.cmp(&a.tokens))
-    });
-    projects.sort_by(|a, b| b.cost.total_cmp(&a.cost));
-    // Separate borrows keep each card at its column's available width.
-    ui.columns(2, |cols| {
-        card(&mut cols[0], |ui| rows(ui, "Models", &models));
-        card(&mut cols[1], |ui| rows(ui, "Projects", &projects));
-    });
-}
-fn rows(ui: &mut egui::Ui, title: &str, rows: &[Row]) {
-    ui.set_min_height(64.);
-    ui.label(RichText::new(title).strong().size(13.));
-    ui.add_space(6.);
-    if rows.is_empty() {
-        ui.label(RichText::new("No breakdown returned").small().weak());
-    }
-    for r in rows.iter().take(4) {
-        crate::ai_dashboard::line(
-            ui,
-            &r.name,
-            &if r.priced {
-                format!("$ {:.2}", r.cost)
+    let mut models: std::collections::BTreeMap<String, Vec<UsageGroup>> = Default::default();
+    let mut projects: std::collections::BTreeMap<String, Vec<ChatUsage>> = Default::default();
+    let mut seen = std::collections::HashSet::new();
+    for chat in chats {
+        if !seen.insert(&chat.id) {
+            continue;
+        }
+        projects
+            .entry(if chat.project.is_empty() {
+                "Other chats".into()
             } else {
-                crate::ai_cost::compact(r.tokens)
-            },
-            None,
-        );
+                chat.project.clone()
+            })
+            .or_default()
+            .push(chat.clone());
+        for group in &chat.groups {
+            models
+                .entry(if group.model.is_empty() {
+                    "Unreported model".into()
+                } else {
+                    group.model.clone()
+                })
+                .or_default()
+                .push(group.clone());
+        }
     }
+    ui.columns(2, |cols| {
+        card(&mut cols[0], |ui| {
+            ui.label(RichText::new("Models · observed tokens").size(13.).strong());
+            let mut rows: Vec<_> = models
+                .iter()
+                .map(|(model, groups)| {
+                    (
+                        model,
+                        groups.iter().fold(0u64, |sum, g| {
+                            sum.saturating_add(g.input).saturating_add(g.output)
+                        }),
+                    )
+                })
+                .collect();
+            rows.sort_by_key(|(_, tokens)| std::cmp::Reverse(*tokens));
+            for (model, tokens) in rows.iter().take(6) {
+                crate::ai_dashboard::line(ui, model, &crate::ai_cost::compact(*tokens), None);
+            }
+            if rows.is_empty() {
+                ui.label(RichText::new("No model breakdown returned").small().weak());
+            }
+        });
+        card(&mut cols[1], |ui| {
+            ui.label(RichText::new("Projects · token value").size(13.).strong());
+            let mut rows: Vec<_> = projects
+                .iter()
+                .map(|(project, chats)| (project, crate::ai_cost::Summary::from_chats(chats)))
+                .collect();
+            rows.sort_by(|(_, a), (_, b)| b.low.total_cmp(&a.low));
+            for (project, value) in rows.iter().take(6) {
+                crate::ai_dashboard::line(ui, project, &value.label(), None);
+            }
+            if rows.is_empty() {
+                ui.label(
+                    RichText::new("No project breakdown returned")
+                        .small()
+                        .weak(),
+                );
+            }
+        });
+    });
 }

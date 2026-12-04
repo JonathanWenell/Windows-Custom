@@ -41,9 +41,10 @@ pub fn chats(v: &Value, limit: usize) -> Vec<ChatUsage> {
             let title = t["name"]
                 .as_str()
                 .or_else(|| t["title"].as_str())
+                .or_else(|| t["preview"].as_str())
                 .filter(|s| !s.is_empty())
-                .map(|s| s.chars().take(100).collect())
-                .unwrap_or_else(|| format!("Chat {}", id.chars().take(8).collect::<String>()));
+                .and_then(crate::ai_titles::clean)
+                .unwrap_or_else(|| "Untitled conversation".into());
             let project = t["cwd"]
                 .as_str()
                 .and_then(|p| std::path::Path::new(p).file_name())
@@ -89,7 +90,12 @@ pub fn usage(v: &Value, chat: &mut ChatUsage) -> bool {
                 cached,
                 output,
                 speed: g["speed"].as_str().unwrap_or("").into(),
-                estimated_credits: g["estimatedUsageCreditsMicros"].as_u64().unwrap_or(0),
+                long_context: g["longContext"].as_bool(),
+                cache_write: g["cacheWriteInputTokens"].as_u64().unwrap_or(0),
+                cache_write_known: g["cacheWriteInputTokens"].as_u64().is_some(),
+                cache_ttl_known: g["cacheWriteInputTokens"].as_u64() == Some(0)
+                    || g["cacheWrite12hInputTokens"].as_u64().is_some(),
+                cache_write_12h: g["cacheWrite12hInputTokens"].as_u64().unwrap_or(0),
                 ..Default::default()
             })
         })

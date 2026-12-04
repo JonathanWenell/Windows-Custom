@@ -18,7 +18,7 @@ pub fn model_picker(ui: &mut egui::Ui, panel: &Panel, prefs: &mut Preferences) {
     };
     ui.add_enabled_ui(!panel.busy(), |ui| {
         egui::ComboBox::from_id_salt("chat-model")
-            .width(152.)
+            .width((ui.available_width() * 0.55).clamp(72., 152.))
             .selected_text(if model.is_empty() {
                 "Default model"
             } else {
@@ -243,7 +243,7 @@ fn sidebar(
                 }
             }
         }else{
-            if chat_row(ui,"Current chat",panel.local_view.is_none()&&panel.archive_view.is_none()).clicked(){panel.cancel_local();panel.local_view=None;panel.archive_view=None;if narrow{panel.sidebar_narrow_open=false;}}
+            if chat_row(ui,&crate::ai_titles::current(&panel.conversations[provider.index()].messages),panel.local_view.is_none()&&panel.archive_view.is_none()).clicked(){panel.cancel_local();panel.local_view=None;panel.archive_view=None;if narrow{panel.sidebar_narrow_open=false;}}
             let rows:Vec<_>=panel.archives.iter().map(|a|(a.id,a.title.clone(),a.provider)).collect();
             for (id,title,provider) in rows.iter().filter(|(_,t,_)|t.to_lowercase().contains(&query)){
                 if chat_row(ui,title,panel.archive_view==Some(*id)).on_hover_text(provider.label()).clicked(){panel.cancel_local();panel.archive_view=Some(*id);panel.local_view=None;if narrow{panel.sidebar_narrow_open=false;}}
@@ -265,7 +265,7 @@ fn sidebar(
 }
 pub fn chat_row(ui: &mut egui::Ui, title: &str, selected: bool) -> egui::Response {
     let (r, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 34.), egui::Sense::click());
+        ui.allocate_exact_size(vec2(ui.available_width(), 46.), egui::Sense::click());
     if selected || response.hovered() {
         ui.painter().rect_filled(
             r.shrink(1.),
@@ -279,13 +279,14 @@ pub fn chat_row(ui: &mut egui::Ui, title: &str, selected: bool) -> egui::Respons
             }),
         );
     }
-    let mut job = egui::text::LayoutJob::simple_singleline(
+    let mut job = egui::text::LayoutJob::simple(
         title.to_owned(),
         egui::FontId::proportional(13.),
         Color32::from_gray(224),
+        (r.width() - 16.).max(1.),
     );
     job.wrap.max_width = (r.width() - 16.).max(1.);
-    job.wrap.max_rows = 1;
+    job.wrap.max_rows = 2;
     let galley = ui.painter().layout_job(job);
     ui.painter()
         .with_clip_rect(r.intersect(ui.clip_rect()))
@@ -314,6 +315,7 @@ fn local_view(
         ("pc-chat", view.chat.id.clone()),
         view.messages.iter().map(|m| (m.role, m.content.as_str())),
         false,
+        view.chat.provider,
     );
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new("ai-transcript-rect"), viewport));

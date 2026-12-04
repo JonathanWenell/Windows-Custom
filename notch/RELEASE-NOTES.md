@@ -1,12 +1,11 @@
-Windows Custom · Notch 0.34.0 for Windows 10/11 x64.
+Windows Custom · Notch 0.35.0 for Windows 10/11 x64.
 
-- The AI conversation is integrated into the notch surface. The rounded inner chat container, message copy buttons, repeated sender labels, Conversations heading and persistent helper footers are removed. Text remains selectable for copying.
-- The transcript fills the available pane instead of being capped inside nested scroll areas. The default 640-point window exposes 18–19 lines of chat text in the checked wide/narrow layouts; resizing reflows the reading area. No visible scrollbars are added.
-- A compact composer stays at the bottom, grows for short drafts and scrolls inside a bounded area for long drafts. Enter sends, Shift+Enter adds a line. Reader position is preserved when incoming text arrives after scrolling up.
-- Model and effort sit together on one toolbar. Custom model entry is inside the model picker; archive and saved-chat actions move into a small menu. Connection status details appear on hover or on the Connection page.
-- The right-hand chat list has denser rows and a quiet divider instead of a separate card. Narrow notches show the chat list on demand without squeezing the transcript. PC and saved conversations share the same reading surface.
-- Navigation, Overview cards and Connection spacing are more consistent. AI opens on Chat; account data, provider sign-in and existing conversations are preserved.
+- AI chat fills the notch, with a pinned compact composer, no transcript container or message copy buttons, and no repeated helper footers. Model/effort controls adapt to the available width; the sidebar uses readable two-line conversation names.
+- Replies render structured Markdown, selectable syntax-coloured code, tables, lists and highlighted links. Colouring stays off the UI thread; streamed unfinished code fences remain readable.
+- Local conversations use provider titles or meaningful prompts instead of session identifiers. PC and saved readers share the same presentation.
+- Overview combines connected AI providers, colour-coded quotas, activity and observed model tokens. Independent background account checks preserve the current chat and drafts. Provider details retain current-chat and specific-chat scopes.
+- Usage calculations distinguish reported API spend, provider estimates and current list-rate token value. Resumed/forked histories are deduplicated; independent sessions remain separate. Cached reads/writes, speed and context tiers are accounted for when known. Missing categories show ranges, and incomplete or unpriced history stays visible.
 
-Use Setup.exe, or extract Portable.zip and open the top-level Notch.exe. Quit an older running copy from the tray before switching copies. Local data is preserved. This remains an early unsigned release with manual updates.
+Use Setup.exe, or extract Portable.zip and open the top-level Notch.exe. Quit an older running copy from the tray before switching copies. Local data is preserved. Manual updates remain available.
 
-Validation: 181 passing tests and 23 native UI/check scenes, including long replies/drafts, PC/saved readers, narrow chat browsing, shorter manually sized windows, all four providers, 125%/200% display scales and 12 resize gestures. No real cloud generation, sign-in, reset redemption, clipboard/audio/power changes or installer execution was performed. Native screenshots use fixture data.
+Validation: 198 passing tests and native preview checks for reading space, Markdown/code, combined usage, all providers, narrow/wide layouts, display scales and resizing. Read-only local account checks found working ChatGPT/Claude connections and readable indexed titles. No paid generation, reset redemption or installer execution was performed. Screenshots use fixture data.

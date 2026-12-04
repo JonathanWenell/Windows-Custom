@@ -23,11 +23,13 @@ fn counts(v: &Value) -> Option<Counts> {
 #[derive(Default)]
 struct Session {
     id: String,
+    origin: String,
     model: String,
     speed: String,
     project: String,
     previous: Counts,
     groups: Vec<UsageGroup>,
+    incomplete: bool,
 }
 fn consume(v: &Value, s: &mut Session, seen: &mut HashSet<u64>) {
     match v["type"].as_str() {
@@ -35,6 +37,7 @@ fn consume(v: &Value, s: &mut Session, seen: &mut HashSet<u64>) {
             let p = &v["payload"];
             if let Some(id) = p["id"].as_str() {
                 s.id = id.into();
+                s.origin = p["forked_from_id"].as_str().unwrap_or(id).into();
             }
             if let Some(cwd) = p["cwd"].as_str() {
                 s.project = Path::new(cwd)
@@ -75,6 +78,7 @@ fn consume(v: &Value, s: &mut Session, seen: &mut HashSet<u64>) {
             };
             s.previous = total;
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            s.origin.hash(&mut hasher);
             if let Some(timestamp) = v["timestamp"].as_str() {
                 timestamp.hash(&mut hasher);
             } else {
@@ -85,22 +89,23 @@ fn consume(v: &Value, s: &mut Session, seen: &mut HashSet<u64>) {
             if !seen.insert(hasher.finish()) || s.model.is_empty() {
                 return;
             }
+            let long_context = counts(&info["last_token_usage"])
+                .map(|c| crate::ai_cost::long_prompt(&s.model, c.input));
             if !s
                 .groups
                 .iter()
-                .any(|g| g.model == s.model && g.speed == s.speed)
+                .any(|g| g.model == s.model && g.speed == s.speed && g.long_context == long_context)
             {
                 s.groups.push(UsageGroup {
                     model: s.model.clone(),
                     speed: s.speed.clone(),
+                    long_context,
                     ..Default::default()
                 });
             }
-            if let Some(g) = s
-                .groups
-                .iter_mut()
-                .find(|g| g.model == s.model && g.speed == s.speed)
-            {
+            if let Some(g) = s.groups.iter_mut().find(|g| {
+                g.model == s.model && g.speed == s.speed && g.long_context == long_context
+            }) {
                 g.input = g.input.saturating_add(delta.input);
                 g.cached = g.cached.saturating_add(delta.cached);
                 g.output = g.output.saturating_add(delta.output);
@@ -148,6 +153,20 @@ pub fn apply(chats: &mut [ChatUsage], selected: &mut Option<ChatUsage>) {
     else {
         return;
     };
+    let found = collect(&root);
+    for chat in chats.iter_mut().chain(selected.iter_mut()) {
+        if chat.groups.is_empty() {
+            if let Some(s) = found.get(&chat.id) {
+                chat.groups = s.groups.clone();
+                chat.incomplete = s.incomplete;
+                if chat.project.is_empty() {
+                    chat.project = s.project.clone();
+                }
+            }
+        }
+    }
+}
+fn collect(root: &Path) -> HashMap<String, Session> {
     let mut files = vec![];
     paths(&root.join("sessions"), 0, &mut 0, &mut files);
     files.sort();
@@ -164,10 +183,14 @@ pub fn apply(chats: &mut [ChatUsage], selected: &mut Option<ChatUsage>) {
         let Ok(file) = std::fs::File::open(path) else {
             continue;
         };
-        let size = file.metadata().map(|m| m.len()).unwrap_or(0).min(budget);
+        let full_size = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let size = full_size.min(budget);
         budget -= size;
         let mut reader = BufReader::new(file.take(size));
-        let mut session = Session::default();
+        let mut session = Session {
+            incomplete: full_size > size,
+            ..Default::default()
+        };
         loop {
             let mut line = Vec::new();
             let mut any = false;
@@ -207,28 +230,118 @@ pub fn apply(chats: &mut [ChatUsage], selected: &mut Option<ChatUsage>) {
                 continue;
             }
             if let Ok(value) = serde_json::from_slice::<Value>(&line) {
+                if value["type"] == "session_meta" {
+                    if let Some(previous) = value["payload"]["id"]
+                        .as_str()
+                        .and_then(|id| found.get(id))
+                        .or_else(|| {
+                            value["payload"]["forked_from_id"]
+                                .as_str()
+                                .and_then(|id| found.get(id))
+                        })
+                    {
+                        session.previous = previous.previous;
+                        session.model = previous.model.clone();
+                        session.speed = previous.speed.clone();
+                    }
+                }
                 consume(&value, &mut session, &mut seen);
+                if value["type"] == "session_meta" {
+                    if let Some(parent) = found.get(&session.origin) {
+                        if !parent.origin.is_empty() {
+                            session.origin = parent.origin.clone();
+                        }
+                    }
+                }
             }
         }
         if !session.id.is_empty() {
-            found.insert(session.id.clone(), session);
-        }
-    }
-    for chat in chats.iter_mut().chain(selected.iter_mut()) {
-        if chat.groups.is_empty() {
-            if let Some(s) = found.get(&chat.id) {
-                chat.groups = s.groups.clone();
-                if chat.project.is_empty() {
-                    chat.project = s.project.clone();
+            let existing = found
+                .entry(session.id.clone())
+                .or_insert_with(Session::default);
+            existing.incomplete |= session.incomplete;
+            existing.previous = session.previous;
+            existing.model = session.model;
+            existing.speed = session.speed;
+            existing.origin = session.origin;
+            if existing.project.is_empty() {
+                existing.project = session.project;
+            }
+            for group in session.groups {
+                if let Some(old) = existing.groups.iter_mut().find(|g| {
+                    g.model == group.model
+                        && g.speed == group.speed
+                        && g.long_context == group.long_context
+                }) {
+                    old.input = old.input.saturating_add(group.input);
+                    old.cached = old.cached.saturating_add(group.cached);
+                    old.output = old.output.saturating_add(group.output);
+                } else {
+                    existing.groups.push(group);
                 }
             }
         }
     }
+    found
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn resumed_rollouts_and_fork_replays_do_not_double_charge_but_independent_sessions_count() {
+        let root =
+            std::env::temp_dir().join(format!("notch-counter-ledger-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("sessions")).unwrap();
+        let event = |total: u64, timestamp: &str| json!({"timestamp":timestamp,"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":total,"cached_input_tokens":0,"output_tokens":0},"last_token_usage":{"input_tokens":500,"cached_input_tokens":0,"output_tokens":0}}}});
+        let meta = |id: &str, parent: Option<&str>| json!({"type":"session_meta","payload":{"id":id,"forked_from_id":parent}});
+        let model = json!({"type":"turn_context","payload":{"model":"gpt-6.2-sol"}});
+        let rows = [
+            vec![meta("one", None), model.clone(), event(1000, "a")],
+            vec![meta("one", None), model.clone(), event(1500, "b")],
+            vec![
+                meta("fork", Some("one")),
+                model.clone(),
+                event(1000, "a"),
+                event(1500, "b"),
+                event(2000, "c"),
+            ],
+            vec![meta("independent", None), model, event(1000, "a")],
+        ];
+        for (i, rows) in rows.iter().enumerate() {
+            std::fs::write(
+                root.join("sessions").join(format!("{i}.jsonl")),
+                rows.iter()
+                    .map(|r| r.to_string() + "\n")
+                    .collect::<String>(),
+            )
+            .unwrap();
+        }
+        let found = collect(&root);
+        let sum: u64 = found
+            .values()
+            .flat_map(|s| &s.groups)
+            .map(|g| g.input)
+            .sum();
+        assert_eq!(sum, 3000);
+        assert_eq!(
+            found["one"].groups.iter().map(|g| g.input).sum::<u64>(),
+            1500
+        );
+        assert_eq!(
+            found["fork"].groups.iter().map(|g| g.input).sum::<u64>(),
+            500
+        );
+        assert_eq!(
+            found["independent"]
+                .groups
+                .iter()
+                .map(|g| g.input)
+                .sum::<u64>(),
+            1000
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn repeated_cumulative_snapshots_are_not_charged_twice_and_model_changes_keep_deltas() {
         let mut s = Session::default();
