@@ -4,7 +4,20 @@ use egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, pos2, v
 const TEXT: Color32 = Color32::from_rgb(233, 233, 236);
 const MUTED: Color32 = Color32::from_rgb(150, 150, 158);
 pub const DOCK_AT: f32 = 640.;
-pub const TEXT_SIZE: f32 = 14.;
+pub const TEXT_SIZE: f32 = 15.;
+pub const READING_WIDTH: f32 = 720.;
+pub fn text_size(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp::<f32>(egui::Id::new("ai-text-size")))
+        .unwrap_or(TEXT_SIZE)
+        .clamp(13., 18.)
+}
+/// Keep long replies readable on a wide notch without wasting narrow layouts.
+pub fn column(rect: Rect) -> Rect {
+    Rect::from_center_size(
+        rect.center(),
+        vec2(rect.width().min(READING_WIDTH), rect.height()),
+    )
+}
 #[derive(Clone, Copy)]
 pub struct Split {
     pub main: Rect,
@@ -42,6 +55,7 @@ pub enum Icon {
     Stop,
     Back,
     Refresh,
+    Down,
 }
 pub fn icon_button(
     ui: &mut egui::Ui,
@@ -58,12 +72,29 @@ pub fn icon_button(
             Sense::hover()
         },
     );
-    let color = if enabled {
+    let action = matches!(icon, Icon::Send | Icon::Stop);
+    let color = if action && enabled {
+        Color32::from_gray(20)
+    } else if enabled {
         TEXT
     } else {
         Color32::from_gray(78)
     };
-    if selected || (enabled && response.hovered()) {
+    if action {
+        ui.painter().circle_filled(
+            r.center(),
+            13.,
+            Color32::from_gray(if enabled {
+                if response.is_pointer_button_down_on() {
+                    195
+                } else {
+                    233
+                }
+            } else {
+                38
+            }),
+        );
+    } else if selected || (enabled && response.hovered()) {
         ui.painter().rect_filled(
             r,
             7,
@@ -133,59 +164,56 @@ pub fn icon_button(
             ui.painter()
                 .line_segment([c + vec2(6., 4.), c + vec2(1., 3.)], stroke);
         }
+        Icon::Down => {
+            ui.painter()
+                .line_segment([c - vec2(0., 5.), c + vec2(0., 5.)], stroke);
+            ui.painter()
+                .line_segment([c + vec2(-4., 1.), c + vec2(0., 5.)], stroke);
+            ui.painter()
+                .line_segment([c + vec2(4., 1.), c + vec2(0., 5.)], stroke);
+        }
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, hint));
     crate::polish::focus(ui, &response, 7.);
     response.on_hover_text(hint)
 }
-pub fn message(
-    ui: &mut egui::Ui,
-    user: bool,
-    content: &str,
-    provider: crate::ai::Provider,
-    label: bool,
-) {
+pub fn message(ui: &mut egui::Ui, user: bool, content: &str) {
     if content.is_empty() {
         return;
     }
     if user {
-        let width = (ui.available_width() * 0.88).max(1.);
+        let max_width = (ui.available_width() * 0.88).max(1.);
+        let width = if content.len() > 4096 {
+            max_width
+        } else {
+            let size = text_size(ui.ctx());
+            (ui.fonts(|f| {
+                f.layout(
+                    content.to_owned(),
+                    FontId::proportional(size),
+                    TEXT,
+                    (max_width - 28.).max(1.),
+                )
+                .size()
+                .x
+            }) + 28.)
+                .clamp(28_f32.min(max_width), max_width)
+        };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
             egui::Frame::new()
-                .fill(Color32::from_gray(24))
-                .corner_radius(10)
-                .inner_margin(egui::Margin::symmetric(10, 8))
+                .fill(Color32::from_gray(23))
+                .corner_radius(12)
+                .inner_margin(egui::Margin::symmetric(14, 10))
                 .show(ui, |ui| {
-                    ui.set_max_width((width - 20.).max(1.));
+                    ui.set_width((width - 28.).max(1.));
                     ui.vertical(|ui| {
-                        if label {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new("You").size(11.).strong().color(MUTED),
-                                )
-                                .selectable(false),
-                            );
-                        }
                         crate::ai_markdown::show_user(ui, content);
                     });
                 });
         });
     } else {
-        if label {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(provider.label())
-                        .size(12.)
-                        .strong()
-                        .color(crate::ai_dashboard::provider_color(provider)),
-                )
-                .selectable(false),
-            );
-            ui.add_space(3.);
-        }
         crate::ai_markdown::show(ui, content);
     }
-    ui.add_space(10.);
 }
 pub fn transcript<'a>(
     ui: &mut egui::Ui,
@@ -255,63 +283,116 @@ pub fn transcript<'a>(
     }
     let result = scroll.show(&mut pane, |ui| {
         ui.set_width(rect.width());
-        let mut previous = None;
-        let mut index = 0;
         let mut groups = 0_usize;
-        while index < messages.len() {
-            let (role, text) = &messages[index];
-            if *role == "progress" {
-                let end = (index + 1..messages.len())
-                    .find(|i| messages[*i].0 != "progress")
-                    .unwrap_or(messages.len());
-                let count = end - index;
-                groups += 1;
-                egui::CollapsingHeader::new(
-                    RichText::new(format!(
-                        "Activity · {count} {}",
-                        if count == 1 { "update" } else { "updates" }
-                    ))
-                    .size(12.)
-                    .color(MUTED),
-                )
-                .id_salt(("activity", index))
-                .show(ui, |ui| {
-                    for (_, text) in &messages[index..end] {
-                        ui.horizontal_top(|ui| {
-                            ui.add(
-                                egui::Label::new(RichText::new("•").color(MUTED)).selectable(false),
-                            );
-                            crate::ai_markdown::show(ui, text);
-                        });
-                        ui.add_space(5.);
+        let reading = column(rect);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            ui.add_space((rect.width() - reading.width()) * 0.5);
+            ui.vertical(|ui| {
+                ui.set_width(reading.width());
+                ui.spacing_mut().item_spacing.y = 0.;
+                ui.add_space(6.);
+                let mut previous = None;
+                let mut index = 0;
+                while index < messages.len() {
+                    let (role, text) = &messages[index];
+                    if previous.is_some() {
+                        ui.add_space(if *role == "user" { 24. } else { 18. });
                     }
-                });
-                ui.add_space(8.);
-                index = end;
-                previous = Some("progress");
-            } else {
-                message(ui, *role == "user", text, provider, previous != Some(*role));
-                previous = Some(*role);
-                index += 1;
-            }
-        }
-        if jump {
-            ui.scroll_to_cursor_animation(
-                Some(egui::Align::BOTTOM),
-                egui::style::ScrollAnimation::none(),
-            );
-        }
+                    if *role == "progress" {
+                        let end = (index + 1..messages.len())
+                            .find(|i| messages[*i].0 != "progress")
+                            .unwrap_or(messages.len());
+                        let count = end - index;
+                        groups += 1;
+                        egui::CollapsingHeader::new(
+                            RichText::new(format!(
+                                "Activity · {count} {}",
+                                if count == 1 { "update" } else { "updates" }
+                            ))
+                            .size(12.)
+                            .color(MUTED),
+                        )
+                        .id_salt(("activity", index))
+                        .show(ui, |ui| {
+                            for (_, text) in &messages[index..end] {
+                                ui.horizontal_top(|ui| {
+                                    ui.add(
+                                        egui::Label::new(RichText::new("•").color(MUTED))
+                                            .selectable(false),
+                                    );
+                                    crate::ai_markdown::show(ui, text);
+                                });
+                                ui.add_space(5.);
+                            }
+                        });
+                        index = end;
+                        previous = Some("progress");
+                    } else {
+                        message(ui, *role == "user", text);
+                        previous = Some(*role);
+                        index += 1;
+                    }
+                }
+                ui.add_space(12.);
+            });
+        });
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::new("ai-progress-groups"), groups));
     });
+    if jump {
+        // Reset old momentum and resume following at the measured content end.
+        let mut state = egui::scroll_area::State::default();
+        state.offset = vec2(
+            0.,
+            (result.content_size.y - result.inner_rect.height()).max(0.),
+        );
+        state.store(ui.ctx(), result.id);
+        ui.ctx().request_repaint();
+    }
     ui.ctx().data_mut(|d| {
         d.insert_temp(egui::Id::new("ai-scroll-offset"), result.state.offset.y);
         d.insert_temp(offset_id, result.state.offset.y);
+        d.insert_temp(
+            egui::Id::new("ai-scroll-max"),
+            (result.content_size.y - result.inner_rect.height()).max(0.),
+        );
         d.insert_temp(
             egui::Id::new("ai-scroll-at-bottom"),
             result.content_size.y - result.inner_rect.height() - result.state.offset.y < 24.,
         );
     });
+    let at_bottom =
+        result.content_size.y - result.inner_rect.height() - result.state.offset.y < 24.;
+    if !at_bottom
+        && result.content_size.y > result.inner_rect.height() + 40.
+        && !ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(egui::Id::new("ai-preview-transcript-top")))
+            .unwrap_or(false)
+    {
+        let button = Rect::from_center_size(
+            pos2(column(rect).right() - 19., rect.bottom() - 21.),
+            vec2(30., 30.),
+        );
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("ai-jump-button"), button));
+        ui.painter()
+            .circle_filled(button.center(), 15., Color32::from_gray(32));
+        ui.painter().circle_stroke(
+            button.center(),
+            15.,
+            Stroke::new(1_f32, Color32::from_gray(56)),
+        );
+        let mut action = child(ui, button, "jump-to-latest");
+        if icon_button(&mut action, Icon::Down, true, false, "Jump to latest reply").clicked() {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(egui::Id::new("ai-jump-latest"), true));
+            ui.ctx().request_repaint();
+        }
+    }
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new("ai-reading-column"), column(rect)));
     if rect.contains(ui.input(|i| i.pointer.hover_pos().unwrap_or(egui::Pos2::ZERO)))
         && ui.input_mut(|i| {
             i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::C)
@@ -346,15 +427,23 @@ pub fn empty(ui: &mut egui::Ui, rect: Rect, provider: &str) {
         MUTED,
     );
 }
-pub fn composer_height(draft: &str, width: f32) -> f32 {
-    let columns = ((width - 70.) / 7.).max(12.) as usize;
-    let rows = draft
-        .lines()
-        .map(|line| line.chars().count().max(1).div_ceil(columns))
-        .sum::<usize>()
-        .max(1)
-        .min(4);
-    (rows as f32 * 20. + 20.).max(48.)
+pub fn composer_height(ui: &egui::Ui, draft: &str, width: f32) -> f32 {
+    let size = text_size(ui.ctx());
+    if draft.len() > 8192 {
+        return size * 5.5 + 44.;
+    }
+    let height = ui.fonts(|fonts| {
+        fonts
+            .layout(
+                draft.to_owned(),
+                FontId::proportional(size),
+                TEXT,
+                (width - 28.).max(1.),
+            )
+            .size()
+            .y
+    });
+    height.clamp(size * 1.5, size * 5.5) + 44.
 }
 pub fn reading_rect(rect: Rect, composer: f32, alert: bool) -> Rect {
     Rect::from_min_max(
@@ -371,10 +460,30 @@ pub fn metrics(ctx: &egui::Context) -> serde_json::Value {
     let transcript = get("ai-transcript-rect");
     let composer = get("ai-composer-rect");
     let nav = get("ai-navigation-rect");
+    let column = get("ai-reading-column");
+    let controls = get("ai-composer-controls");
     let attachment = ctx
         .data(|d| d.get_temp::<bool>(egui::Id::new("ai-attachment-visible")))
         .unwrap_or(false);
-    serde_json::json!({"progress_groups":ctx.data(|d|d.get_temp::<usize>(egui::Id::new("ai-progress-groups"))).unwrap_or(0),"attachment_preview_ready":attachment,"navigation_centered":pane.zip(nav).map(|(p,n)|(p.center().x-n.center().x).abs()<2.),"navigation_inside":pane.zip(nav).map(|(p,n)|p.expand(1.).contains_rect(n)),"pane_height":pane.map(|r|r.height()),"transcript_height":transcript.map(|r|r.height()),"transcript_width":transcript.map(|r|r.width()),"visible_text_lines":transcript.map(|r|(r.height()/21.).floor()),"composer_height":composer.map(|r|r.height()),"transcript_inside":pane.zip(transcript).map(|(p,r)|p.expand(1.).contains_rect(r)),"composer_inside":pane.zip(composer).map(|(p,r)|p.expand(1.).contains_rect(r)),"transcript_above_composer":transcript.zip(composer).map(|(t,c)|t.bottom()<=c.top()),"message_text_points":TEXT_SIZE})
+    serde_json::json!({
+        "progress_groups":ctx.data(|d|d.get_temp::<usize>(egui::Id::new("ai-progress-groups"))).unwrap_or(0),
+        "attachment_preview_ready":attachment,
+        "navigation_centered":pane.zip(nav).map(|(p,n)|(p.center().x-n.center().x).abs()<2.),
+        "navigation_inside":pane.zip(nav).map(|(p,n)|p.expand(1.).contains_rect(n)),
+        "pane_height":pane.map(|r|r.height()),
+        "transcript_height":transcript.map(|r|r.height()),
+        "transcript_width":transcript.map(|r|r.width()),
+        "reading_column_width":column.map(|r|r.width()),
+        "reading_column_inside":transcript.zip(column).map(|(t,c)|t.expand(1.).contains_rect(c)),
+        "composer_matches_column":composer.zip(column).map(|(p,c)|(p.left()-c.left()).abs()<1. && (p.width()-c.width()).abs()<1.),
+        "composer_controls_inside":composer.zip(controls).map(|(p,c)|p.contains_rect(c)),
+        "visible_text_lines":transcript.map(|r|(r.height()/(text_size(ctx)*1.55)).floor()),
+        "composer_height":composer.map(|r|r.height()),
+        "transcript_inside":pane.zip(transcript).map(|(p,r)|p.expand(1.).contains_rect(r)),
+        "composer_inside":pane.zip(composer).map(|(p,r)|p.expand(1.).contains_rect(r)),
+        "transcript_above_composer":transcript.zip(composer).map(|(t,c)|t.bottom()<=c.top()),
+        "message_text_points":text_size(ctx)
+    })
 }
 
 #[cfg(test)]
@@ -417,7 +526,21 @@ mod tests {
             pressed,
             modifiers: Default::default(),
         };
-        let start = pos2(1., 36.);
+        let initial = frame(vec![]);
+        let start = initial
+            .shapes
+            .iter()
+            .find_map(|s| {
+                if let egui::Shape::Text(t) = &s.shape {
+                    t.galley
+                        .text()
+                        .starts_with("Paragraph 00")
+                        .then_some(t.pos + vec2(1., 8.))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
         let edge = pos2(240., 198.);
         let _ = frame(vec![]);
         let _ = frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
@@ -465,24 +588,30 @@ mod tests {
     }
     #[test]
     fn long_drafts_are_capped_and_reading_area_grows_with_the_window() {
-        assert_eq!(composer_height("", 600.), 48.);
-        assert_eq!(composer_height(&"word ".repeat(5000), 400.), 100.);
-        for height in [300., 400., 500., 600.] {
-            let r = Rect::from_min_size(pos2(0., 0.), vec2(600., height));
-            let reading = reading_rect(r, composer_height("", 600.), false);
-            assert_eq!(reading.height(), height - 58.);
-            assert!(r.contains_rect(reading));
-        }
-        assert!(
-            reading_rect(
-                Rect::from_min_size(pos2(0., 0.), vec2(600., 500.)),
-                48.,
-                false
-            )
-            .height()
-                / 21.
-                >= 20.
-        );
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let empty = composer_height(ui, "", 600.);
+                assert_eq!(empty, 66.5);
+                assert_eq!(composer_height(ui, &"word ".repeat(5000), 400.), 126.5);
+                for height in [300., 400., 500., 600.] {
+                    let r = Rect::from_min_size(pos2(0., 0.), vec2(600., height));
+                    let reading = reading_rect(r, empty, false);
+                    assert_eq!(reading.height(), height - 76.5);
+                    assert!(r.contains_rect(reading));
+                }
+                assert!(
+                    reading_rect(
+                        Rect::from_min_size(pos2(0., 0.), vec2(600., 500.)),
+                        empty,
+                        false
+                    )
+                    .height()
+                        / (TEXT_SIZE * 1.55)
+                        >= 18.
+                );
+            });
+        });
     }
     fn panel() -> crate::ai::Panel {
         let mut p = crate::ai::Panel::new(
@@ -527,27 +656,37 @@ mod tests {
     fn actual_chat_uses_available_height_and_keeps_composer_inside_the_window() {
         for width in [452., 872., 1372.] {
             for height in [340., 480., 580.] {
-                let ctx = egui::Context::default();
-                let mut panel = panel();
-                let mut prefs = crate::ai::Preferences::default();
-                let _ = frame(
-                    &ctx,
-                    &mut panel,
-                    &mut prefs,
-                    vec2(width, height),
-                    vec![],
-                    Default::default(),
-                );
-                let metrics = metrics(&ctx);
-                assert_eq!(metrics["transcript_inside"], true, "{metrics}");
-                assert_eq!(metrics["composer_inside"], true, "{metrics}");
-                assert_eq!(metrics["transcript_above_composer"], true);
-                assert!(
-                    metrics["transcript_height"].as_f64().unwrap() > height as f64 - 180.,
-                    "{metrics}"
-                );
-                if width < DOCK_AT {
-                    assert_eq!(metrics["transcript_width"].as_f64().unwrap(), width as f64);
+                for font_size in [13, 15, 18] {
+                    let ctx = egui::Context::default();
+                    let mut panel = panel();
+                    let mut prefs = crate::ai::Preferences::default();
+                    prefs.chat_text_size = font_size;
+                    let _ = frame(
+                        &ctx,
+                        &mut panel,
+                        &mut prefs,
+                        vec2(width, height),
+                        vec![],
+                        Default::default(),
+                    );
+                    let metrics = metrics(&ctx);
+                    assert_eq!(metrics["message_text_points"], font_size as f64);
+                    assert_eq!(metrics["transcript_inside"], true, "{metrics}");
+                    assert_eq!(metrics["composer_inside"], true, "{metrics}");
+                    assert_eq!(metrics["transcript_above_composer"], true);
+                    assert_eq!(metrics["reading_column_inside"], true);
+                    assert_eq!(metrics["composer_matches_column"], true);
+                    assert_eq!(metrics["composer_controls_inside"], true);
+                    assert!(
+                        metrics["reading_column_width"].as_f64().unwrap() <= READING_WIDTH as f64
+                    );
+                    assert!(
+                        metrics["transcript_height"].as_f64().unwrap() > height as f64 - 180.,
+                        "{metrics}"
+                    );
+                    if width < DOCK_AT {
+                        assert_eq!(metrics["transcript_width"].as_f64().unwrap(), width as f64);
+                    }
                 }
             }
         }
@@ -618,7 +757,7 @@ mod tests {
             Default::default(),
         );
         let m = metrics(&ctx);
-        assert_eq!(m["composer_height"], 100.);
+        assert_eq!(m["composer_height"], 126.5);
         assert!(m["transcript_height"].as_f64().unwrap() > 350., "{m}");
     }
     #[test]
@@ -688,6 +827,71 @@ mod tests {
         assert!(
             after < original - 40.,
             "Reader was pulled down: before={original}, after={after}"
+        );
+        let button = ctx
+            .data(|d| d.get_temp::<Rect>(egui::Id::new("ai-jump-button")))
+            .expect("No return-to-latest button")
+            .center();
+        let click = |pressed| egui::Event::PointerButton {
+            pos: button,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let _ = frame(
+            &ctx,
+            &mut panel,
+            &mut prefs,
+            size,
+            vec![egui::Event::PointerMoved(button), click(true)],
+            Default::default(),
+        );
+        let _ = frame(
+            &ctx,
+            &mut panel,
+            &mut prefs,
+            size,
+            vec![click(false)],
+            Default::default(),
+        );
+        assert!(
+            ctx.data(|d| d.get_temp::<bool>(egui::Id::new("ai-jump-latest")))
+                .unwrap_or(false),
+            "Jump button did not receive the click"
+        );
+        for _ in 0..3 {
+            let _ = frame(
+                &ctx,
+                &mut panel,
+                &mut prefs,
+                size,
+                vec![],
+                Default::default(),
+            );
+        }
+        assert!(
+            ctx.data(|d| d.get_temp::<bool>(egui::Id::new("ai-scroll-at-bottom")))
+                .unwrap(),
+            "offset={:?}, max={:?}",
+            ctx.data(|d| d.get_temp::<f32>(egui::Id::new("ai-scroll-offset"))),
+            ctx.data(|d| d.get_temp::<f32>(egui::Id::new("ai-scroll-max")))
+        );
+        panel.conversations[0].messages[0]
+            .content
+            .push_str(&" Following the latest reply.".repeat(80));
+        for _ in 0..3 {
+            let _ = frame(
+                &ctx,
+                &mut panel,
+                &mut prefs,
+                size,
+                vec![],
+                Default::default(),
+            );
+        }
+        assert!(
+            ctx.data(|d| d.get_temp::<bool>(egui::Id::new("ai-scroll-at-bottom")))
+                .unwrap()
         );
     }
 }

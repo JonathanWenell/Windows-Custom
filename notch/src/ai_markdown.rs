@@ -364,7 +364,7 @@ fn inline(ui: &mut egui::Ui, spans: &[Span], size: f32, heading: bool) {
                 } else {
                     Stroke::NONE
                 },
-                line_height: Some(size * 1.5),
+                line_height: Some(size * if heading { 1.3 } else { 1.55 }),
                 ..Default::default()
             },
         );
@@ -412,7 +412,8 @@ pub fn show_user(ui: &mut egui::Ui, source: &str) {
 }
 fn show_content(ui: &mut egui::Ui, source: &str, allow_local_images: bool) {
     let doc = document(source);
-    ui.spacing_mut().item_spacing.y = 5.;
+    let body = crate::ai_chat_ui::text_size(ui.ctx());
+    ui.spacing_mut().item_spacing.y = 0.;
     for (i, block) in doc.blocks.iter().enumerate() {
         ui.push_id(("markdown", i), |ui| match block {
             Block::Image(label, source) => {
@@ -420,34 +421,52 @@ fn show_content(ui: &mut egui::Ui, source: &str, allow_local_images: bool) {
                 ui.add_space(6.);
             }
             Block::Text(p) => {
-                let indent = (p.indent.min(12) * 16 + p.quote.min(8) * 12) as f32;
+                let indent = ((p.indent.min(12) * 18 + p.quote.min(8) * 12) as f32)
+                    .min(ui.available_width() * 0.28);
                 if p.heading > 0 {
-                    ui.add_space(7.);
+                    ui.add_space(if i == 0 { 0. } else { 12. });
                 }
-                ui.horizontal_top(|ui| {
-                    if indent > 0. {
-                        ui.add_space(indent);
-                    }
-                    if p.quote > 0 {
-                        let r = egui::Rect::from_min_size(ui.cursor().min, vec2(2., 21.));
-                        ui.painter().rect_filled(r, 1, Color32::from_gray(80));
-                        ui.add_space(9.);
-                    }
-                    if !p.marker.is_empty() {
-                        ui.add(
-                            egui::Label::new(RichText::new(&p.marker).size(14.).color(TEXT))
-                                .selectable(false),
-                        );
-                    }
-                    let size = match p.heading {
-                        1 => 21.,
-                        2 => 18.,
-                        3 => 16.,
-                        _ => 14.,
-                    };
-                    inline(ui, &p.spans, size, p.heading > 0);
+                let quote_x = ui.cursor().min.x + indent;
+                let row = ui
+                    .horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.;
+                        if indent > 0. {
+                            ui.add_space(indent);
+                        }
+                        if p.quote > 0 {
+                            ui.add_space(12.);
+                        }
+                        if !p.marker.is_empty() {
+                            ui.add_sized(
+                                vec2(body * 1.6, body * 1.55),
+                                egui::Label::new(RichText::new(&p.marker).size(body).color(TEXT))
+                                    .selectable(false),
+                            );
+                        }
+                        let size = match p.heading {
+                            1 => body + 7.,
+                            2 => body + 4.,
+                            3..=6 => body + 1.,
+                            _ => body,
+                        };
+                        inline(ui, &p.spans, size, p.heading > 0);
+                    })
+                    .response
+                    .rect;
+                if p.quote > 0 {
+                    let r = egui::Rect::from_min_max(
+                        egui::pos2(quote_x, row.top()),
+                        egui::pos2(quote_x + 2., row.bottom()),
+                    );
+                    ui.painter().rect_filled(r, 1, Color32::from_gray(75));
+                }
+                ui.add_space(if i + 1 == doc.blocks.len() {
+                    0.
+                } else if !p.marker.is_empty() {
+                    4.
+                } else {
+                    10.
                 });
-                ui.add_space(if !p.marker.is_empty() { 1. } else { 6. });
             }
             Block::Code(language, text) => {
                 egui::Frame::new()
@@ -461,7 +480,7 @@ fn show_content(ui: &mut egui::Ui, source: &str, allow_local_images: bool) {
                             ui.label(
                                 RichText::new(language)
                                     .size(11.)
-                                    .color(Color32::from_gray(160)),
+                                    .color(Color32::from_gray(172)),
                             );
                             ui.add_space(3.);
                         }
@@ -498,6 +517,10 @@ fn show_content(ui: &mut egui::Ui, source: &str, allow_local_images: bool) {
                                             job
                                         });
                                 job.wrap.max_width = f32::INFINITY;
+                                for section in &mut job.sections {
+                                    section.format.font_id.size = body - 1.;
+                                    section.format.line_height = Some(body * 1.5);
+                                }
                                 let response = selectable(
                                     ui,
                                     egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend),
@@ -546,7 +569,7 @@ fn show_content(ui: &mut egui::Ui, source: &str, allow_local_images: bool) {
                                             |ui| {
                                                 ui.set_max_width(width);
                                                 ui.set_min_width(width);
-                                                inline(ui, cell, 13., r == 0);
+                                                inline(ui, cell, body - 1., r == 0);
                                             },
                                         );
                                     }

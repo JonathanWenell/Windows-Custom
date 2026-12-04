@@ -5,6 +5,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
     let bounds = ui.available_rect_before_wrap();
     ui.ctx().data_mut(|d| {
         d.insert_temp(egui::Id::new("ai-render-preview"), preview);
+        d.insert_temp(egui::Id::new("ai-text-size"), prefs.chat_text_size as f32);
         d.insert_temp(egui::Id::new("ai-syntax-pending"), false);
         d.insert_temp(egui::Id::new("ai-attachment-pending"), false);
         d.insert_temp(egui::Id::new("ai-attachment-visible"), false);
@@ -12,6 +13,9 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
         d.insert_temp(egui::Id::new("ai-pane-rect"), bounds);
         d.remove::<egui::Rect>(egui::Id::new("ai-transcript-rect"));
         d.remove::<egui::Rect>(egui::Id::new("ai-composer-rect"));
+        d.remove::<egui::Rect>(egui::Id::new("ai-reading-column"));
+        d.remove::<egui::Rect>(egui::Id::new("ai-composer-controls"));
+        d.remove::<egui::Rect>(egui::Id::new("ai-jump-button"));
     });
     if !preview
         && !panel.busy()
@@ -99,7 +103,10 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
     } else {
         panel.archive_error.clone()
     };
-    let composer_height = chat_ui::composer_height(&session.draft, rect.width()).min(rect.height());
+    let column = chat_ui::column(rect);
+    let composer_height = chat_ui::composer_height(ui, &session.draft, column.width())
+        .min((rect.height() * 0.34).max(60.))
+        .min(rect.height());
     let transcript = chat_ui::reading_rect(rect, composer_height, !error.is_empty());
     let viewport = chat_ui::transcript(
         ui,
@@ -135,8 +142,8 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
     }
     if !error.is_empty() {
         let error_rect = egui::Rect::from_min_size(
-            egui::pos2(rect.left(), transcript.bottom() + 4.),
-            vec2(rect.width(), 20.),
+            egui::pos2(column.left(), transcript.bottom() + 4.),
+            vec2(column.width(), 20.),
         );
         ui.put(
             error_rect,
@@ -150,8 +157,8 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
         .on_hover_text(&error);
     }
     let composer = egui::Rect::from_min_max(
-        egui::pos2(rect.left(), rect.bottom() - composer_height),
-        rect.max,
+        egui::pos2(column.left(), rect.bottom() - composer_height),
+        column.max,
     );
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new("ai-composer-rect"), composer));
@@ -168,8 +175,8 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
         egui::StrokeKind::Inside,
     );
     let text = egui::Rect::from_min_max(
-        composer.min + vec2(12., 9.),
-        egui::pos2(composer.right() - 48., composer.bottom() - 9.),
+        composer.min + vec2(14., 10.),
+        egui::pos2(composer.right() - 14., composer.bottom() - 34.),
     );
     let mut input = chat_ui::child(ui, text, "chat-composer-input");
     let archive_busy = panel.archive_busy();
@@ -181,12 +188,13 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(&mut input, |ui| {
             ui.add_enabled(
-                !busy && !archive_busy,
+                !archive_busy,
                 egui::TextEdit::multiline(&mut panel.conversations[index].draft)
                     .id_salt(("chat-draft", index))
                     .desired_width(text.width())
                     .desired_rows(1)
-                    .font(egui::FontId::proportional(14.))
+                    .char_limit(64 * 1024)
+                    .font(egui::FontId::proportional(chat_ui::text_size(ui.ctx())))
                     .hint_text(format!("Message {}…", prefs.provider.label()))
                     .frame(false)
                     .margin(vec2(0., 0.))
@@ -206,8 +214,19 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
         .data_mut(|d| d.insert_temp(egui::Id::new("ai-composer-focused"), has_focus));
     let enter = response.has_focus()
         && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift && !i.modifiers.ctrl);
+    let options = egui::Rect::from_min_max(
+        egui::pos2(composer.left() + 8., composer.bottom() - 32.),
+        egui::pos2(composer.right() - 46., composer.bottom() - 4.),
+    );
+    let mut controls = chat_ui::child(ui, options, "composer-model-controls");
+    controls.horizontal(|ui| {
+        crate::ai_workspace::model_picker(ui, panel, prefs);
+        crate::ai_saved_view::effort(ui, panel, prefs);
+    });
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new("ai-composer-controls"), options));
     let button = egui::Rect::from_center_size(
-        egui::pos2(composer.right() - 24., composer.bottom() - 24.),
+        egui::pos2(composer.right() - 22., composer.bottom() - 18.),
         vec2(28., 28.),
     );
     let mut action = chat_ui::child(ui, button, "chat-composer-action");

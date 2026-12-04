@@ -49,6 +49,7 @@ pub enum LocalApi {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub chat_text_size: u8,
     pub codex_effort: String,
     pub claude_effort: String,
     pub openrouter_effort: String,
@@ -68,6 +69,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            chat_text_size: 15,
             codex_effort: String::new(),
             claude_effort: String::new(),
             openrouter_effort: String::new(),
@@ -87,6 +89,7 @@ impl Default for Preferences {
 }
 impl Preferences {
     pub fn normalize(&mut self) {
+        self.chat_text_size = self.chat_text_size.clamp(13, 18);
         self.history_limit = self.history_limit.clamp(1, 100);
         for effort in [
             &mut self.codex_effort,

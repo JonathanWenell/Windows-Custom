@@ -494,6 +494,16 @@ fn main() {
 Visit https://example.com for more.
 "##.into()}];
                 }
+                if view.contains("polished") {
+                    session.messages = vec![
+                        crate::ai::Message { role: "user", content: "Help me plan a focused afternoon. I have 90 minutes and a draft to finish.".into() },
+                        crate::ai::Message { role: "assistant", content: "Aim for **one finished draft**, with enough time left to read it once.\n\n### A simple plan\n\n1. **10 minutes — outline.** Write the three points the reader needs.\n2. **60 minutes — write.** Work through the outline without polishing each sentence.\n3. **20 minutes — review.** Cut repetition and make the next step clear.\n\nKeep notes in a separate file so small ideas don’t interrupt the draft.".into() },
+                        crate::ai::Message { role: "user", content: "What should I do when I get stuck?".into() },
+                        crate::ai::Message { role: "assistant", content: "Write the rough version of the next sentence. You can make it better during the review.\n\n- Leave a `TODO` for any fact you need to check.\n- Turn a difficult paragraph into three short points.\n- If you’re still stuck, move to the next part of the outline.\n\n**Keep going for five minutes**, then decide whether a short break would help.".into() },
+                    ];
+                }
+                if view.contains("large-type") { app.settings.ai.chat_text_size = 18; }
+                if view.contains("small-type") { app.settings.ai.chat_text_size = 13; }
                 if view.contains("attachments") {
                     let path = app.ai.root.join(if view.contains("unavailable") {
                         "missing-attachment.png"

@@ -39,10 +39,12 @@ pub fn effort(ui: &mut egui::Ui, panel: &Panel, prefs: &mut Preferences) {
     }
     ui.horizontal(|ui| {
         ui.add_enabled_ui(!panel.busy() && !options.is_empty(), |ui| {
+            ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
             egui::ComboBox::from_id_salt("ai-effort")
                 .width(ui.available_width().clamp(62., 108.))
                 .selected_text(if chosen.is_empty() {
-                    "Effort · default"
+                    "Default effort"
                 } else {
                     chosen.as_str()
                 })
@@ -108,9 +110,13 @@ pub fn reader(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, pre
     );
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new("ai-transcript-rect"), viewport));
+    let actions = chat_ui::column(rect);
     let mut footer = chat_ui::child(
         ui,
-        egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 32.), rect.max),
+        egui::Rect::from_min_max(
+            egui::pos2(actions.left(), actions.bottom() - 32.),
+            actions.max,
+        ),
         "saved-chat-actions",
     );
     footer.horizontal(|ui| {

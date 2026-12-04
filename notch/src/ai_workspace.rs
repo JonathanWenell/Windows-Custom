@@ -75,6 +75,8 @@ pub fn model_picker(ui: &mut egui::Ui, panel: &Panel, prefs: &mut Preferences) {
         Provider::Local => &mut prefs.local_model,
     };
     ui.add_enabled_ui(!panel.busy(), |ui| {
+        ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+        ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
         egui::ComboBox::from_id_salt("chat-model")
             .width((ui.available_width() * 0.55).clamp(72., 152.))
             .selected_text(if model.is_empty() {
@@ -108,7 +110,7 @@ pub fn show(
 ) {
     let rect = ui.available_rect_before_wrap();
     let narrow = rect.width() < chat_ui::DOCK_AT;
-    let inline_providers = rect.width() >= 700.;
+    let inline_providers = rect.width() >= 420.;
     let provider_height = if inline_providers { 0. } else { 32. };
     if !inline_providers {
         let mut providers = chat_ui::child(
@@ -171,6 +173,9 @@ pub fn show(
         }
         let more = chat_ui::icon_button(ui, Icon::More, true, false, "Conversation options");
         egui::Popup::menu(&more).show(|ui| {
+            ui.label(RichText::new("Reading").size(12.).color(MUTED));
+            ui.add(egui::Slider::new(&mut prefs.chat_text_size, 13..=18).text("Text size"));
+            ui.separator();
             if ui
                 .button("Copy conversation")
                 .on_hover_text("Ctrl+Shift+C while pointing at the transcript")
@@ -227,9 +232,6 @@ pub fn show(
                 })
                 .unwrap_or("Saved chat");
             ui.add(egui::Label::new(RichText::new(title).size(14.).strong()).truncate());
-        } else {
-            model_picker(ui, panel, prefs);
-            crate::ai_saved_view::effort(ui, panel, prefs);
         }
     });
     let content = Rect::from_min_max(pos2(rect.left(), toolbar.bottom() + 10.), rect.max);
@@ -272,13 +274,36 @@ fn sidebar(
         ui.selectable_value(&mut panel.sidebar_pc, false, "Notch");
         ui.selectable_value(&mut panel.sidebar_pc, true, "This PC");
     });
-    ui.add_space(6.);
-    ui.add(
-        egui::TextEdit::singleline(&mut panel.sidebar_query)
-            .hint_text("Find a chat")
-            .desired_width(ui.available_width())
-            .margin(vec2(8., 6.)),
-    );
+    ui.add_space(8.);
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - if panel.sidebar_pc { 68. } else { 0. }).max(60.);
+        ui.add(
+            egui::TextEdit::singleline(&mut panel.sidebar_query)
+                .hint_text("Find a chat")
+                .desired_width(width)
+                .margin(vec2(8., 6.)),
+        );
+        if panel.sidebar_pc {
+            if chat_ui::icon_button(ui, Icon::Refresh, !panel.local_busy(), false, "Refresh PC chats").clicked() && !preview {
+                panel.scan_local(prefs.provider, ui.ctx().clone());
+            }
+            let more = chat_ui::icon_button(ui, Icon::More, true, false, "Import conversations");
+            egui::Popup::menu(&more).show(|ui| {
+                if ui.add_enabled(panel.archive_writable(), egui::Button::new("Import conversation export…"))
+                    .on_hover_text("Extract the provider export ZIP, then choose its conversations JSON. Imported text is encrypted locally.")
+                    .clicked() && !preview {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Conversation export", &["json"]).pick_file() {
+                        panel.import_export(path, ui.ctx().clone());
+                        panel.sidebar_pc = false;
+                    }
+                    ui.close();
+                }
+                if prefs.provider == Provider::Claude {
+                    ui.hyperlink_to("Export help", "https://support.claude.com/en/articles/9450526-export-your-claude-data");
+                }
+            });
+        }
+    });
     let provider = prefs.provider;
     if panel.sidebar_pc
         && !preview
@@ -287,19 +312,7 @@ fn sidebar(
     {
         panel.scan_local(provider, ui.ctx().clone());
     }
-    if panel.sidebar_pc {
-        ui.add_space(4.);
-        ui.horizontal(|ui| {
-            if ui.add_enabled(!panel.local_busy(),egui::Button::new("Refresh").small().frame(false)).clicked()&&!preview{panel.scan_local(provider,ui.ctx().clone());}
-            ui.menu_button("Import…",|ui| {
-                if ui.add_enabled(panel.archive_writable(),egui::Button::new("Conversation export…")).on_hover_text("Extract the provider export ZIP, then choose its conversations JSON. Imported text is encrypted locally.").clicked()&&!preview {
-                    if let Some(path)=rfd::FileDialog::new().add_filter("Conversation export",&["json"]).pick_file(){panel.import_export(path,ui.ctx().clone());panel.sidebar_pc=false;}ui.close();
-                }
-                if provider==Provider::Claude {ui.hyperlink_to("Export help","https://support.claude.com/en/articles/9450526-export-your-claude-data");}
-            });
-        });
-    }
-    ui.add_space(7.);
+    ui.add_space(12.);
     let query = panel.sidebar_query.to_lowercase();
     let error = if !panel.archive_error.is_empty() {
         &panel.archive_error
@@ -350,7 +363,7 @@ fn sidebar(
 }
 pub fn chat_row(ui: &mut egui::Ui, title: &str, selected: bool) -> egui::Response {
     let (r, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 46.), egui::Sense::click());
+        ui.allocate_exact_size(vec2(ui.available_width(), 42.), egui::Sense::click());
     if selected || response.hovered() {
         ui.painter().rect_filled(
             r.shrink(1.),
@@ -358,25 +371,32 @@ pub fn chat_row(ui: &mut egui::Ui, title: &str, selected: bool) -> egui::Respons
             Color32::from_gray(if response.is_pointer_button_down_on() {
                 37
             } else if selected {
-                28
+                24
             } else {
                 20
             }),
+        );
+    }
+    if selected {
+        ui.painter().rect_filled(
+            Rect::from_min_size(pos2(r.left() + 1., r.center().y - 7.), vec2(2., 14.)),
+            1,
+            Color32::from_gray(174),
         );
     }
     let mut job = egui::text::LayoutJob::simple(
         title.to_owned(),
         egui::FontId::proportional(13.),
         Color32::from_gray(224),
-        (r.width() - 16.).max(1.),
+        (r.width() - 22.).max(1.),
     );
-    job.wrap.max_width = (r.width() - 16.).max(1.);
+    job.wrap.max_width = (r.width() - 22.).max(1.);
     job.wrap.max_rows = 2;
     let galley = ui.painter().layout_job(job);
     ui.painter()
         .with_clip_rect(r.intersect(ui.clip_rect()))
         .galley(
-            pos2(r.left() + 8., r.center().y - galley.size().y * 0.5),
+            pos2(r.left() + 12., r.center().y - galley.size().y * 0.5),
             galley,
             Color32::from_gray(224),
         );
@@ -422,15 +442,16 @@ fn local_view(
     );
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new("ai-transcript-rect"), viewport));
+    let actions = chat_ui::column(rect);
     let mut footer = chat_ui::child(
         ui,
-        Rect::from_min_max(pos2(rect.left(), rect.bottom() - 32.), rect.max),
+        Rect::from_min_max(pos2(actions.left(), actions.bottom() - 32.), actions.max),
         "pc-chat-actions",
     );
     let mut refresh = chat_ui::child(
         &mut footer,
         Rect::from_min_size(
-            pos2(rect.right() - 28., rect.bottom() - 32.),
+            pos2(actions.right() - 28., actions.bottom() - 32.),
             vec2(28., 28.),
         ),
         "local-refresh",
@@ -459,7 +480,7 @@ fn local_view(
         let mut latest = chat_ui::child(
             &mut footer,
             Rect::from_min_size(
-                pos2(rect.right() - 170., rect.bottom() - 32.),
+                pos2(actions.right() - 170., actions.bottom() - 32.),
                 vec2(132., 28.),
             ),
             "local-new-messages",
