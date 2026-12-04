@@ -15,14 +15,10 @@ pub struct LocalChat {
     pub modified: i64,
     pub usage: ChatUsage,
     pub days: Vec<Daily>,
-    path: PathBuf,
-    root: PathBuf,
+    pub(crate) path: PathBuf,
+    pub(crate) root: PathBuf,
 }
-pub struct Loaded {
-    pub chat: LocalChat,
-    pub messages: Vec<Message>,
-    pub note: String,
-}
+pub use crate::ai_transcript::Loaded;
 pub fn preview_chat(provider: Provider, id: &str, title: &str) -> LocalChat {
     LocalChat {
         id: id.into(),
@@ -54,7 +50,7 @@ pub fn root(provider: Provider) -> Option<PathBuf> {
         _ => None,
     }
 }
-fn ordinary(path: &Path) -> bool {
+pub(crate) fn ordinary(path: &Path) -> bool {
     use std::os::windows::fs::MetadataExt;
     path.symlink_metadata()
         .is_ok_and(|m| m.file_attributes() & 0x400 == 0)
@@ -81,9 +77,6 @@ fn files(root: &Path, depth: usize, seen: &mut usize, out: &mut Vec<PathBuf>) {
             out.push(p);
         }
     }
-}
-fn lines(path: &Path, budget: &mut u64, visit: impl FnMut(Value)) -> Result<bool, String> {
-    lines_cap(path, budget, 64 * 1024 * 1024, visit)
 }
 fn lines_cap(
     path: &Path,
@@ -137,7 +130,7 @@ fn lines_cap(
     }
     Ok(limited)
 }
-fn plain(v: &Value) -> String {
+pub(crate) fn plain(v: &Value) -> String {
     if let Some(s) = v.as_str() {
         return s.chars().take(128 * 1024).collect();
     }
@@ -406,7 +399,7 @@ pub fn scan_root(provider: Provider, root: &Path) -> Result<Vec<LocalChat>, Stri
                     existing.days.push(d);
                 }
             }
-            if path.file_stem().is_some_and(|s| s.to_string_lossy() == id) {
+            if modified > existing.modified {
                 existing.path = path;
                 existing.title = title;
                 existing.project = proj;
@@ -429,70 +422,21 @@ pub fn scan_root(provider: Provider, root: &Path) -> Result<Vec<LocalChat>, Stri
     Ok(result)
 }
 pub fn load(chat: LocalChat) -> Result<Loaded, String> {
-    if !ordinary(&chat.path) || !ordinary(&chat.root) {
-        return Err("This local chat is no longer available.".into());
+    crate::ai_transcript::load(chat)
+}
+#[cfg(test)]
+pub(crate) fn test_chat(provider: Provider, root: &Path, path: &Path) -> LocalChat {
+    LocalChat {
+        id: "fixture".into(),
+        provider,
+        title: "Test chat".into(),
+        project: String::new(),
+        modified: 0,
+        usage: ChatUsage::default(),
+        days: vec![],
+        path: path.into(),
+        root: root.into(),
     }
-    let root = chat
-        .root
-        .canonicalize()
-        .map_err(|_| "The chat folder is unavailable.")?;
-    let path = chat
-        .path
-        .canonicalize()
-        .map_err(|_| "The chat file is unavailable.")?;
-    if !path.starts_with(&root) {
-        return Err("This chat is outside its provider folder.".into());
-    }
-    let mut messages = vec![];
-    let mut seen = HashSet::new();
-    let mut bytes = 0;
-    let limited = lines(&path, &mut (64 * 1024 * 1024), |v| {
-        let (role, content, key) = if chat.provider == Provider::Claude {
-            if v["isSidechain"] == true || !matches!(v["type"].as_str(), Some("user" | "assistant"))
-            {
-                return;
-            }
-            (
-                v["message"]["role"].as_str().unwrap_or(""),
-                plain(&v["message"]["content"]),
-                v["uuid"].as_str().unwrap_or("").to_owned(),
-            )
-        } else {
-            if v["type"] != "response_item" || v["payload"]["type"] != "message" {
-                return;
-            }
-            (
-                v["payload"]["role"].as_str().unwrap_or(""),
-                plain(&v["payload"]["content"]),
-                v["payload"]["id"].as_str().unwrap_or("").to_owned(),
-            )
-        };
-        let content = crate::ai_content::readable(role, &content).into_owned();
-        if !matches!(role, "user" | "assistant")
-            || content.trim().is_empty()
-            || (!key.is_empty() && !seen.insert(key))
-        {
-            return;
-        }
-        bytes += content.len();
-        messages.push(Message {
-            role: if role == "user" { "user" } else { "assistant" },
-            content,
-        });
-        while messages.len() > 200 || bytes > 1024 * 1024 {
-            bytes -= messages.remove(0).content.len();
-        }
-    })?;
-    Ok(Loaded {
-        chat,
-        messages,
-        note: if limited {
-            "Some large records were omitted. Showing bounded text history."
-        } else {
-            "Read from this PC. Continuing creates a separate Notch conversation."
-        }
-        .into(),
-    })
 }
 pub fn claude_account(chats: &[LocalChat]) -> Account {
     let mut a=Account{source:"Local Claude Code transcripts · up to 256 sessions / 192 MB; excludes usage not stored on this PC".into(),..Default::default()};

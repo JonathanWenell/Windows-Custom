@@ -1,4 +1,4 @@
-WINDOWS CUSTOM · NOTCH 0.37.0 — Rust desktop companion for Windows
+WINDOWS CUSTOM · NOTCH 0.38.0 — Rust desktop companion for Windows
 
 RUN
 Double-click Run.cmd. It opens the current build, refreshes the stable Notch.exe
@@ -9,6 +9,12 @@ You can also use the per-user Windows installer and its Start menu shortcut.
 No .NET runtime, browser, web server or account is required to run Notch.
 
 WHAT'S NEW
+0.38 fixes stale PC chats when their logs exceed the read limit. The reader opens
+recent messages, follows appended records while visible, and keeps new content
+ready behind Show latest when you are reading older text or copying a selection.
+Refresh also reloads the open conversation. Progress updates fold into Activity;
+completed replies keep their headings, bold text, bullets, code and links.
+
 0.37 replaces raw image records with local attachment previews and a compact
 unavailable state for missing pictures. Literal code stays intact. Conversation
 copying keeps attachment labels and omits their local paths. Usage estimates now

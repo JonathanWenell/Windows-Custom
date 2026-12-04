@@ -29,7 +29,16 @@ fn provider_tabs(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences) 
 pub fn conversation_text(panel: &Panel, prefs: &Preferences) -> String {
     if let Some(view) = &panel.local_view {
         return crate::ai_content::conversation(
-            view.messages.iter().map(|m| (m.role, m.content.as_str())),
+            view.messages.iter().enumerate().map(|(i, m)| {
+                (
+                    if view.progress.get(i) == Some(&true) {
+                        "progress"
+                    } else {
+                        m.role
+                    },
+                    m.content.as_str(),
+                )
+            }),
             view.chat.provider,
         );
     }
@@ -231,7 +240,7 @@ pub fn show(
         let split = chat_ui::split(content, panel.sidebar_open);
         let mut pane = chat_ui::child(ui, split.main, "chat-main");
         if let Some(view) = panel.local_view.clone() {
-            local_view(&mut pane, panel, prefs, &view);
+            local_view(&mut pane, panel, prefs, &view, preview);
         } else if panel.archive_view.is_some() {
             crate::ai_saved_view::reader(&mut pane, panel, prefs, preview);
         } else {
@@ -379,7 +388,16 @@ fn local_view(
     panel: &mut Panel,
     prefs: &mut Preferences,
     view: &crate::ai_local::Loaded,
+    preview: bool,
 ) {
+    if !preview && ui.is_rect_visible(ui.available_rect_before_wrap()) {
+        panel.sync_local(ui.ctx().clone());
+    }
+    if panel.local_jump_latest {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("ai-jump-latest"), true));
+        panel.local_jump_latest = false;
+    }
     let rect = ui.available_rect_before_wrap();
     let transcript = Rect::from_min_max(
         rect.min,
@@ -389,8 +407,17 @@ fn local_view(
         ui,
         transcript,
         ("pc-chat", view.chat.id.clone()),
-        view.messages.iter().map(|m| (m.role, m.content.as_str())),
-        false,
+        view.messages.iter().enumerate().map(|(i, m)| {
+            (
+                if view.progress.get(i) == Some(&true) {
+                    "progress"
+                } else {
+                    m.role
+                },
+                m.content.as_str(),
+            )
+        }),
+        true,
         view.chat.provider,
     );
     ui.ctx()
@@ -400,6 +427,53 @@ fn local_view(
         Rect::from_min_max(pos2(rect.left(), rect.bottom() - 32.), rect.max),
         "pc-chat-actions",
     );
+    let mut refresh = chat_ui::child(
+        &mut footer,
+        Rect::from_min_size(
+            pos2(rect.right() - 28., rect.bottom() - 32.),
+            vec2(28., 28.),
+        ),
+        "local-refresh",
+    );
+    let response = chat_ui::icon_button(
+        &mut refresh,
+        Icon::Refresh,
+        true,
+        false,
+        &format!(
+            "Refresh this conversation from the PC\n{}\n{}",
+            panel.library_error, view.note
+        ),
+    );
+    if !panel.library_error.is_empty() {
+        refresh.painter().circle_filled(
+            response.rect.right_top() - vec2(4., -4.),
+            2.,
+            Color32::from_rgb(209, 161, 96),
+        );
+    }
+    if response.clicked() && !preview {
+        panel.open_local(view.chat.clone(), ui.ctx().clone());
+    }
+    if panel.local_pending.is_some() {
+        let mut latest = chat_ui::child(
+            &mut footer,
+            Rect::from_min_size(
+                pos2(rect.right() - 170., rect.bottom() - 32.),
+                vec2(132., 28.),
+            ),
+            "local-new-messages",
+        );
+        if latest
+            .button("Show latest")
+            .on_hover_text(
+                "New messages are ready. Keep your reading position until you open them.",
+            )
+            .clicked()
+        {
+            panel.show_latest_local(ui.ctx());
+        }
+    }
     let s = &panel.conversations[view.chat.provider.index()];
     let empty = s.messages.is_empty() && s.draft.is_empty();
     if footer
@@ -413,8 +487,9 @@ fn local_view(
     {
         prefs.provider = view.chat.provider;
         let s = &mut panel.conversations[prefs.provider.index()];
-        s.messages = view.messages.clone();
+        s.messages = view.conversation();
         s.usage = Usage::default();
+        panel.cancel_local();
         panel.local_view = None;
         panel.archive_view = None;
         panel.focus_draft = true;

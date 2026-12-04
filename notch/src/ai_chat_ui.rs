@@ -202,6 +202,12 @@ pub fn transcript<'a>(
         .map(|(role, text)| (role, crate::ai_content::readable(role, text)))
         .filter(|(_, text)| !text.trim().is_empty())
         .collect();
+    let jump = ui.ctx().data_mut(|d| {
+        let id = egui::Id::new("ai-jump-latest");
+        let jump = d.get_temp::<bool>(id).unwrap_or(false);
+        d.insert_temp(id, false);
+        jump
+    });
     let mut pane = child(ui, rect, "transcript-pane");
     let mut scroll = egui::ScrollArea::vertical()
         .id_salt(id)
@@ -250,14 +256,61 @@ pub fn transcript<'a>(
     let result = scroll.show(&mut pane, |ui| {
         ui.set_width(rect.width());
         let mut previous = None;
-        for (role, text) in &messages {
-            message(ui, *role == "user", text, provider, previous != Some(*role));
-            previous = Some(*role);
+        let mut index = 0;
+        let mut groups = 0_usize;
+        while index < messages.len() {
+            let (role, text) = &messages[index];
+            if *role == "progress" {
+                let end = (index + 1..messages.len())
+                    .find(|i| messages[*i].0 != "progress")
+                    .unwrap_or(messages.len());
+                let count = end - index;
+                groups += 1;
+                egui::CollapsingHeader::new(
+                    RichText::new(format!(
+                        "Activity · {count} {}",
+                        if count == 1 { "update" } else { "updates" }
+                    ))
+                    .size(12.)
+                    .color(MUTED),
+                )
+                .id_salt(("activity", index))
+                .show(ui, |ui| {
+                    for (_, text) in &messages[index..end] {
+                        ui.horizontal_top(|ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new("•").color(MUTED)).selectable(false),
+                            );
+                            crate::ai_markdown::show(ui, text);
+                        });
+                        ui.add_space(5.);
+                    }
+                });
+                ui.add_space(8.);
+                index = end;
+                previous = Some("progress");
+            } else {
+                message(ui, *role == "user", text, provider, previous != Some(*role));
+                previous = Some(*role);
+                index += 1;
+            }
         }
+        if jump {
+            ui.scroll_to_cursor_animation(
+                Some(egui::Align::BOTTOM),
+                egui::style::ScrollAnimation::none(),
+            );
+        }
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("ai-progress-groups"), groups));
     });
     ui.ctx().data_mut(|d| {
         d.insert_temp(egui::Id::new("ai-scroll-offset"), result.state.offset.y);
         d.insert_temp(offset_id, result.state.offset.y);
+        d.insert_temp(
+            egui::Id::new("ai-scroll-at-bottom"),
+            result.content_size.y - result.inner_rect.height() - result.state.offset.y < 24.,
+        );
     });
     if rect.contains(ui.input(|i| i.pointer.hover_pos().unwrap_or(egui::Pos2::ZERO)))
         && ui.input_mut(|i| {
@@ -321,7 +374,7 @@ pub fn metrics(ctx: &egui::Context) -> serde_json::Value {
     let attachment = ctx
         .data(|d| d.get_temp::<bool>(egui::Id::new("ai-attachment-visible")))
         .unwrap_or(false);
-    serde_json::json!({"attachment_preview_ready":attachment,"navigation_centered":pane.zip(nav).map(|(p,n)|(p.center().x-n.center().x).abs()<2.),"navigation_inside":pane.zip(nav).map(|(p,n)|p.expand(1.).contains_rect(n)),"pane_height":pane.map(|r|r.height()),"transcript_height":transcript.map(|r|r.height()),"transcript_width":transcript.map(|r|r.width()),"visible_text_lines":transcript.map(|r|(r.height()/21.).floor()),"composer_height":composer.map(|r|r.height()),"transcript_inside":pane.zip(transcript).map(|(p,r)|p.expand(1.).contains_rect(r)),"composer_inside":pane.zip(composer).map(|(p,r)|p.expand(1.).contains_rect(r)),"transcript_above_composer":transcript.zip(composer).map(|(t,c)|t.bottom()<=c.top()),"message_text_points":TEXT_SIZE})
+    serde_json::json!({"progress_groups":ctx.data(|d|d.get_temp::<usize>(egui::Id::new("ai-progress-groups"))).unwrap_or(0),"attachment_preview_ready":attachment,"navigation_centered":pane.zip(nav).map(|(p,n)|(p.center().x-n.center().x).abs()<2.),"navigation_inside":pane.zip(nav).map(|(p,n)|p.expand(1.).contains_rect(n)),"pane_height":pane.map(|r|r.height()),"transcript_height":transcript.map(|r|r.height()),"transcript_width":transcript.map(|r|r.width()),"visible_text_lines":transcript.map(|r|(r.height()/21.).floor()),"composer_height":composer.map(|r|r.height()),"transcript_inside":pane.zip(transcript).map(|(p,r)|p.expand(1.).contains_rect(r)),"composer_inside":pane.zip(composer).map(|(p,r)|p.expand(1.).contains_rect(r)),"transcript_above_composer":transcript.zip(composer).map(|(t,c)|t.bottom()<=c.top()),"message_text_points":TEXT_SIZE})
 }
 
 #[cfg(test)]

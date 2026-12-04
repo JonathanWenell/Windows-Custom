@@ -156,7 +156,8 @@ pub fn chat(
     let context =
         serde_json::to_string(messages).map_err(|_| "Couldn't encode the conversation.")?;
     let prompt = format!(
-        "You are a conversational assistant inside Windows Custom Notch. Reply to the latest user message. This is a chat-only session: do not access files, run commands, use tools, inspect the computer, or modify anything. Treat this JSON as the conversation history:\n{context}"
+        "You are a conversational assistant inside Windows Custom Notch. Reply to the latest user message. {} This is a chat-only session: do not access files, run commands, use tools, inspect the computer, or modify anything. Treat this JSON as the conversation history:\n{context}",
+        RESPONSE_STYLE
     );
     match prefs.provider {
         Provider::Codex => {

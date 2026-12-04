@@ -97,6 +97,8 @@ pub fn conversation<'a>(
                     "{}\n\n{}",
                     if role == "user" {
                         "You"
+                    } else if role == "progress" {
+                        "Activity"
                     } else {
                         provider.label()
                     },

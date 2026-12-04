@@ -91,7 +91,13 @@ pub fn chat(
     if let Some(key) = &key {
         request = request.header("Authorization", &format!("Bearer {}", key.as_str()));
     }
-    let mut body = json!({"model":model,"messages":messages,"stream":true});
+    let mut formatted = vec![json!({"role":"system","content":RESPONSE_STYLE})];
+    formatted.extend(
+        messages
+            .iter()
+            .map(|message| json!({"role":message.role,"content":message.content})),
+    );
+    let mut body = json!({"model":model,"messages":formatted,"stream":true});
     if !ollama {
         body["stream_options"] = json!({"include_usage":true});
         body["max_tokens"] = json!(4096);
@@ -361,7 +367,14 @@ mod tests {
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
             let value: Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(value["messages"][0]["content"], "test question");
+            assert_eq!(value["messages"][0]["role"], "system");
+            assert!(
+                value["messages"][0]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Markdown")
+            );
+            assert_eq!(value["messages"][1]["content"], "test question");
             assert!(value.get("tools").is_none());
             assert!(value.get("files").is_none());
             let reply = "{\"message\":{\"content\":\"Hej 世界\"},\"done\":false}\n{\"message\":{\"content\":\"\"},\"done\":true,\"prompt_eval_count\":8,\"eval_count\":4}\n";

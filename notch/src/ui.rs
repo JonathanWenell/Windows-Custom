@@ -516,6 +516,14 @@ Visit https://example.com for more.
                         crate::ai::Message{role:"assistant",content:"Keep related controls together, with the conversation using the remaining space.\n\n**Next step:** simplify the header.".into()}
                     ];
                 }
+                if view.contains("activity") {
+                    session.messages=vec![
+                        crate::ai::Message{role:"user",content:"Please keep this chat current and easy to read.".into()},
+                        crate::ai::Message{role:"assistant",content:"Reading the latest messages from this PC.".into()},
+                        crate::ai::Message{role:"assistant",content:"Checking the final reply and its formatting.".into()},
+                        crate::ai::Message{role:"assistant",content:"## Up to date\n\n**The latest reply is ready.**\n\n- Messages update while this conversation is open.\n- Your reading position stays put.\n- Progress updates are grouped above the answer.\n\nUse the [documentation](https://example.com/docs) for details.".into()}
+                    ];
+                }
                 if view.contains("protocol") {
                     session.messages=vec![
                         crate::ai::Message{role:"user",content:"<environment_context>fixture metadata</environment_context>".into()},
@@ -734,7 +742,28 @@ Visit https://example.com for more.
                         app.ai.sidebar_pc = true;
                     }
                     if view.contains("reader") {
-                        app.ai.local_view=Some(std::sync::Arc::new(crate::ai_local::Loaded{chat:app.ai.library[provider.index()][0].clone(),messages:session.messages.clone(),note:"Read from this PC. Continuing creates a separate Notch conversation.".into()}));
+                        app.ai.local_view =
+                            Some(std::sync::Arc::new(crate::ai_local::Loaded::preview(
+                                app.ai.library[provider.index()][0].clone(),
+                                session.messages.clone(),
+                            )));
+                    }
+                    if view.contains("activity") {
+                        if let Some(view) = &mut app.ai.local_view {
+                            std::sync::Arc::make_mut(view).progress =
+                                vec![false, true, true, false];
+                        }
+                    }
+                    if view.contains("pending") {
+                        if let Some(view) = app.ai.local_view.clone() {
+                            let mut next = (*view).clone();
+                            next.messages.push(crate::ai::Message {
+                                role: "assistant",
+                                content: "**A newer reply is available.**".into(),
+                            });
+                            next.progress.push(false);
+                            app.ai.local_pending = Some(std::sync::Arc::new(next));
+                        }
                     }
                     if view.contains("no-sidebar") {
                         app.ai.sidebar_open = false;

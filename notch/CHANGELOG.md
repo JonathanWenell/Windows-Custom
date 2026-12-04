@@ -1,3 +1,11 @@
+0.38.0 · Current, clearer conversations
+
+- Fixed stale local chats when provider logs exceed the read limit. The reader now loads the recent end of the file instead of its oldest section, with a bounded 200-message / 1 MiB reading window.
+- Visible PC conversations check for changes about every two seconds. Appended records are read incrementally; unfinished records are retried, edited message IDs update once, and truncated/replaced logs reload safely. Tool events and reasoning remain excluded.
+- Updates follow while reading at the bottom. Reading older text or copying a selection preserves the current snapshot and offers Show latest. A reader refresh control reloads the conversation; sidebar Refresh now reloads the selected chat too. Background completion does not switch the selected page.
+- Progress/commentary updates fold into an Activity section with readable bullet entries. Completed replies stay separate, with native Markdown headings, bold text, lists, syntax-coloured code and highlighted links. Continuing in Notch carries the conversation without progress chatter.
+- New Notch replies use consistent Markdown guidance across providers, while respecting the requested format. Browsing history never triggers model generation or rewrites original provider files.
+
 0.37.0 · Clearer attachments and estimates
 
 - Raw image attachment records now render as labelled local previews. Temporary, moved, unsupported or oversized pictures show a compact unavailable attachment instead of markup and paths. Literal examples inside code are preserved.

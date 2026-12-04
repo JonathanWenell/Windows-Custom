@@ -24,6 +24,7 @@ mod ai_saved_view;
 mod ai_spending;
 mod ai_syntax;
 mod ai_titles;
+mod ai_transcript;
 mod ai_usage;
 mod ai_view;
 mod ai_workspace;
@@ -95,6 +96,55 @@ fn main() {
         let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
             windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         );
+    }
+    if let Some(report) = args
+        .windows(2)
+        .find(|a| a[0] == "--ai-transcript-self-test")
+    {
+        let id = args
+            .windows(2)
+            .find(|a| a[0] == "--chat-id")
+            .map(|a| a[1].as_str())
+            .unwrap_or("");
+        let expected: Vec<_> = args
+            .windows(2)
+            .filter(|a| a[0] == "--expect-text")
+            .map(|a| a[1].as_str())
+            .collect();
+        let result = ai_local::scan(ai::Provider::Codex)
+            .and_then(|chats| {
+                chats
+                    .into_iter()
+                    .find(|c| c.id == id)
+                    .ok_or_else(|| "Selected local conversation was not found.".into())
+            })
+            .and_then(ai_local::load);
+        let value = match result {
+            Ok(view) => {
+                let mut bullets = 0;
+                let mut strong = 0;
+                for (i, message) in view.messages.iter().enumerate() {
+                    if message.role != "assistant" || view.progress[i] {
+                        continue;
+                    }
+                    for block in ai_markdown::parse(&message.content).blocks {
+                        if let ai_markdown::Block::Text(p) = block {
+                            bullets += usize::from(!p.marker.is_empty());
+                            strong += p.spans.iter().filter(|s| s.strong).count();
+                        }
+                    }
+                }
+                let matches: Vec<_> = expected
+                    .iter()
+                    .map(|text| view.messages.iter().any(|m| m.content.contains(text)))
+                    .collect();
+                serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"passed":!view.messages.is_empty()&&matches.iter().all(|v|*v),"loaded_messages":view.messages.len(),"progress_updates":view.progress.iter().filter(|v|**v).count(),"latest_message_timestamp":view.updated,"expected_text_found":matches,"finished_reply_bullet_items":bullets,"finished_reply_bold_spans":strong,"generation_requested":false,"provider_history_modified":false})
+            }
+            Err(error) => serde_json::json!({"passed":false,"error":error}),
+        };
+        let passed = value["passed"] == true;
+        let _ = std::fs::write(&report[1], serde_json::to_string_pretty(&value).unwrap());
+        std::process::exit(if passed { 0 } else { 1 });
     }
     if let Some(report) = args
         .windows(2)

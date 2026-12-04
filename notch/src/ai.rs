@@ -9,6 +9,7 @@ use std::{
     time::Instant,
 };
 use zeroize::Zeroize;
+pub const RESPONSE_STYLE: &str = "Use clear Markdown when it helps: short paragraphs, bullet or numbered lists for parallel points, bold key terms, fenced code blocks with a language, and labelled links when available. Keep simple answers simple, avoid decorative headings and repeated summaries, and follow the user's requested format.";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -306,12 +307,20 @@ struct Work {
 pub enum LocalEvent {
     Scanned(Provider, Result<Vec<crate::ai_local::LocalChat>, String>),
     Loaded(Result<crate::ai_local::Loaded, String>),
+    Updated(
+        Provider,
+        String,
+        Result<Option<crate::ai_local::Loaded>, String>,
+    ),
 }
 pub struct Panel {
     pub library: [Vec<crate::ai_local::LocalChat>; 4],
     pub library_checked: [bool; 4],
     pub library_error: String,
     pub local_view: Option<Arc<crate::ai_local::Loaded>>,
+    pub local_pending: Option<Arc<crate::ai_local::Loaded>>,
+    pub local_jump_latest: bool,
+    local_next_check: Instant,
     pub sidebar_open: bool,
     pub sidebar_narrow_open: bool,
     pub sidebar_pc: bool,
@@ -355,6 +364,9 @@ impl Panel {
             library_checked: [false; 4],
             library_error: String::new(),
             local_view: None,
+            local_pending: None,
+            local_jump_latest: false,
+            local_next_check: Instant::now(),
             sidebar_open: true,
             sidebar_narrow_open: false,
             sidebar_pc: false,
@@ -389,6 +401,7 @@ impl Panel {
     }
     pub fn cancel_local(&mut self) {
         self.local_rx = None;
+        self.local_pending = None;
     }
     pub fn local_busy(&self) -> bool {
         self.local_rx.is_some()
@@ -407,14 +420,51 @@ impl Panel {
         });
     }
     pub fn open_local(&mut self, chat: crate::ai_local::LocalChat, ctx: egui::Context) {
-        if self.local_busy() {
-            return;
-        }
+        self.cancel_local();
         let (tx, rx) = mpsc::channel();
         self.local_rx = Some(rx);
         self.library_error.clear();
         std::thread::spawn(move || {
             let _ = tx.send(LocalEvent::Loaded(crate::ai_local::load(chat)));
+            ctx.request_repaint();
+        });
+    }
+    fn following_local(ctx: &egui::Context) -> bool {
+        ctx.data(|d| d.get_temp::<bool>(egui::Id::new("ai-scroll-at-bottom")))
+            .unwrap_or(true)
+            && !ctx.input(|i| i.pointer.any_down())
+            && !egui::text_selection::LabelSelectionState::load(ctx).has_selection()
+    }
+    pub fn show_latest_local(&mut self, ctx: &egui::Context) {
+        if let Some(view) = self.local_pending.take() {
+            self.local_view = Some(view);
+            self.local_jump_latest = true;
+            ctx.request_repaint();
+        }
+    }
+    pub fn sync_local(&mut self, ctx: egui::Context) {
+        if self.local_pending.is_some() && Self::following_local(&ctx) {
+            self.show_latest_local(&ctx);
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs(2));
+        if self.local_busy() || Instant::now() < self.local_next_check {
+            return;
+        }
+        let Some(view) = self
+            .local_pending
+            .clone()
+            .or_else(|| self.local_view.clone())
+        else {
+            return;
+        };
+        self.local_next_check = Instant::now() + std::time::Duration::from_secs(2);
+        let (tx, rx) = mpsc::channel();
+        self.local_rx = Some(rx);
+        std::thread::spawn(move || {
+            let provider = view.chat.provider;
+            let id = view.chat.id.clone();
+            let result = crate::ai_transcript::refresh(&view);
+            let _ = tx.send(LocalEvent::Updated(provider, id, result));
             ctx.request_repaint();
         });
     }
@@ -551,6 +601,7 @@ impl Panel {
         });
     }
     pub fn provider_changed(&mut self) {
+        self.cancel_local();
         self.local_view = None;
         self.archive_view = None;
         self.sidebar_query.clear();
@@ -603,18 +654,56 @@ impl Panel {
                 LocalEvent::Scanned(p, result) => {
                     self.library_checked[p.index()] = true;
                     match result {
-                        Ok(chats) => self.library[p.index()] = chats,
+                        Ok(chats) => {
+                            let selected = self
+                                .local_view
+                                .as_ref()
+                                .filter(|v| v.chat.provider == p)
+                                .and_then(|v| chats.iter().find(|c| c.id == v.chat.id))
+                                .cloned();
+                            self.library[p.index()] = chats;
+                            if let Some(chat) = selected {
+                                self.open_local(chat, _ctx.clone());
+                            }
+                        }
                         Err(e) => self.library_error = e,
                     }
                 }
                 LocalEvent::Loaded(result) => match result {
                     Ok(chat) => {
                         self.local_view = Some(Arc::new(chat));
+                        self.local_pending = None;
+                        self.local_jump_latest = true;
+                        self.local_next_check = Instant::now() + std::time::Duration::from_secs(2);
                         self.archive_view = None;
-                        self.page = Page::Chat;
                     }
                     Err(e) => self.library_error = e,
                 },
+                LocalEvent::Updated(provider, id, result) => {
+                    if self
+                        .local_view
+                        .as_ref()
+                        .is_some_and(|v| v.chat.provider == provider && v.chat.id == id)
+                    {
+                        match result {
+                            Ok(Some(next)) => {
+                                let same =
+                                    self.local_view.as_ref().is_some_and(|v| v.same_text(&next));
+                                if same || Self::following_local(_ctx) {
+                                    self.local_view = Some(Arc::new(next));
+                                    self.local_pending = None;
+                                } else {
+                                    self.local_pending = Some(Arc::new(next));
+                                }
+                                self.library_error.clear();
+                            }
+                            Ok(None) => {
+                                self.library_error.clear();
+                            }
+                            Err(error) => self.library_error = error,
+                        }
+                    }
+                }
             }
         }
         if let Some(result) = self.archive_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
@@ -895,6 +984,100 @@ pub fn read_key(root: &std::path::Path) -> Result<zeroize::Zeroizing<String>, St
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn local_updates_wait_for_a_reader_then_apply_on_show_latest() {
+        let ctx = egui::Context::default();
+        let mut panel = Panel::new(std::env::temp_dir().join("notch-pending-chat-fixture"));
+        let chat = crate::ai_local::preview_chat(Provider::Codex, "fixture", "A conversation");
+        panel.local_view = Some(Arc::new(crate::ai_local::Loaded::preview(
+            chat.clone(),
+            vec![Message {
+                role: "assistant",
+                content: "Old text".into(),
+            }],
+        )));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("ai-scroll-at-bottom"), false));
+        let (tx, rx) = mpsc::channel();
+        panel.local_rx = Some(rx);
+        tx.send(LocalEvent::Updated(
+            Provider::Codex,
+            "fixture".into(),
+            Ok(Some(crate::ai_local::Loaded::preview(
+                chat,
+                vec![Message {
+                    role: "assistant",
+                    content: "Latest text".into(),
+                }],
+            ))),
+        ))
+        .unwrap();
+        panel.poll(&ctx);
+        assert_eq!(
+            panel.local_view.as_ref().unwrap().messages[0].content,
+            "Old text"
+        );
+        assert!(panel.local_pending.is_some());
+        panel.show_latest_local(&ctx);
+        assert!(panel.local_pending.is_none());
+        assert_eq!(
+            panel.local_view.as_ref().unwrap().messages[0].content,
+            "Latest text"
+        );
+        assert!(panel.local_jump_latest);
+    }
+    #[test]
+    fn refreshing_the_library_reloads_the_open_conversation_without_switching_pages() {
+        use std::io::Write;
+        let root = std::env::temp_dir().join(format!(
+            "notch-open-refresh-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("one.jsonl");
+        let record = |id, text| {
+            format!(
+                "{}\n",
+                serde_json::json!({"type":"response_item","payload":{"type":"message","id":id,"role":"assistant","content":[{"type":"output_text","text":text}]}})
+            )
+        };
+        std::fs::write(&path, record("first", "Old text")).unwrap();
+        let chat = crate::ai_local::test_chat(Provider::Codex, &root, &path);
+        let mut panel = Panel::new(root.join("app"));
+        panel.local_view = Some(Arc::new(crate::ai_local::load(chat.clone()).unwrap()));
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(record("second", "Latest text").as_bytes())
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        panel.local_rx = Some(rx);
+        tx.send(LocalEvent::Scanned(Provider::Codex, Ok(vec![chat])))
+            .unwrap();
+        let ctx = egui::Context::default();
+        panel.poll(&ctx);
+        panel.page = Page::Connections;
+        let until = Instant::now() + Duration::from_secs(3);
+        while panel.local_busy() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+            panel.poll(&ctx);
+        }
+        assert_eq!(
+            panel
+                .local_view
+                .as_ref()
+                .unwrap()
+                .messages
+                .last()
+                .unwrap()
+                .content,
+            "Latest text"
+        );
+        assert!(panel.page == Page::Connections);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn streamed_claude_limits_preserve_the_existing_local_history() {
         let mut p = Panel::new(PathBuf::new());
