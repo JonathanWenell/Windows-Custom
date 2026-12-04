@@ -28,6 +28,7 @@ pub enum Block {
     Code(String, String),
     Table(Vec<Vec<Vec<Span>>>),
     Rule,
+    Image(String, String),
 }
 #[derive(Clone, Debug, Default)]
 pub struct Document {
@@ -109,6 +110,7 @@ pub fn parse(source: &str) -> Document {
     let mut table: Option<Vec<Vec<Vec<Span>>>> = None;
     let mut row = vec![];
     let mut cell = vec![];
+    let mut image: Option<(String, String)> = None;
     for event in Parser::new_ext(
         source,
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
@@ -176,9 +178,17 @@ pub fn parse(source: &str) -> Document {
             Event::End(TagEnd::Emphasis) => italic = italic.saturating_sub(1),
             Event::Start(Tag::Strikethrough) => strike += 1,
             Event::End(TagEnd::Strikethrough) => strike = strike.saturating_sub(1),
-            Event::Start(Tag::Link { dest_url, .. })
-            | Event::Start(Tag::Image { dest_url, .. }) => links.push(dest_url.into_string()),
-            Event::End(TagEnd::Link) | Event::End(TagEnd::Image) => {
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                flush(&mut doc, &mut p);
+                image = Some((String::new(), dest_url.into_string()));
+            }
+            Event::End(TagEnd::Image) => {
+                if let Some((label, source)) = image.take() {
+                    doc.blocks.push(Block::Image(label, source));
+                }
+            }
+            Event::Start(Tag::Link { dest_url, .. }) => links.push(dest_url.into_string()),
+            Event::End(TagEnd::Link) => {
                 links.pop();
             }
             Event::Start(Tag::Table(_)) => {
@@ -215,6 +225,10 @@ pub fn parse(source: &str) -> Document {
                 };
                 if let Some((_, body)) = &mut code {
                     body.push_str(&text);
+                    continue;
+                }
+                if let Some((label, _)) = &mut image {
+                    label.push_str(&text);
                     continue;
                 }
                 let span = Span {
@@ -391,10 +405,20 @@ fn inline(ui: &mut egui::Ui, spans: &[Span], size: f32, heading: bool) {
     }
 }
 pub fn show(ui: &mut egui::Ui, source: &str) {
+    show_content(ui, source, false);
+}
+pub fn show_user(ui: &mut egui::Ui, source: &str) {
+    show_content(ui, source, true);
+}
+fn show_content(ui: &mut egui::Ui, source: &str, allow_local_images: bool) {
     let doc = document(source);
     ui.spacing_mut().item_spacing.y = 5.;
     for (i, block) in doc.blocks.iter().enumerate() {
         ui.push_id(("markdown", i), |ui| match block {
+            Block::Image(label, source) => {
+                crate::ai_attachments::show(ui, label, source, allow_local_images);
+                ui.add_space(6.);
+            }
             Block::Text(p) => {
                 let indent = (p.indent.min(12) * 16 + p.quote.min(8) * 12) as f32;
                 if p.heading > 0 {

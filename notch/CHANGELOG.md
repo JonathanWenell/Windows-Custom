@@ -1,3 +1,10 @@
+0.37.0 · Clearer attachments and estimates
+
+- Raw image attachment records now render as labelled local previews. Temporary, moved, unsupported or oversized pictures show a compact unavailable attachment instead of markup and paths. Literal examples inside code are preserved.
+- Preview decoding runs on a bounded background worker with a small memory cache. It uses local user image references only, never downloads remote images and never sends attachment bytes to AI automatically. Clicking an available thumbnail opens the original image.
+- Conversation copying keeps image labels while omitting internal markup and local image paths. User text surrounding attachments and conversation titles remain readable.
+- Estimated token values now show one consistent dollar amount across totals, providers and projects. Provider estimates take precedence; otherwise known usage is valued at supported base rates. Ranges and trailing plus signs are removed. Coverage and pricing uncertainty remain separate from the number; reported API spend stays separate from token-value estimates.
+
 0.36.0 · Chats that stay readable
 
 - Fixed chat selection being cleared when scrolling hides an endpoint. Selection can span paragraphs, messages and code; dragging near the transcript edges scrolls it.

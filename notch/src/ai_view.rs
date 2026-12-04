@@ -6,6 +6,8 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
     ui.ctx().data_mut(|d| {
         d.insert_temp(egui::Id::new("ai-render-preview"), preview);
         d.insert_temp(egui::Id::new("ai-syntax-pending"), false);
+        d.insert_temp(egui::Id::new("ai-attachment-pending"), false);
+        d.insert_temp(egui::Id::new("ai-attachment-visible"), false);
         d.insert_temp(egui::Id::new("ai-pane-rect"), bounds);
         d.remove::<egui::Rect>(egui::Id::new("ai-transcript-rect"));
         d.remove::<egui::Rect>(egui::Id::new("ai-composer-rect"));

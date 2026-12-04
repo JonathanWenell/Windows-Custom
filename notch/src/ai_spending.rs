@@ -22,7 +22,7 @@ pub fn show(ui: &mut egui::Ui, chats: &[ChatUsage], selected: bool) {
             .small()
             .weak(),
         );
-        ui.add(egui::Label::new(RichText::new("Current list-rate comparison; your subscription bill is separate.").small().weak()).wrap()).on_hover_text("Provider estimates take precedence. Otherwise cached input and cache writes are priced separately, with known speed/context tiers. An interval means the context or cache-write categories are unreported; + means unpriced records remain. Rates checked 4 Dec 2026. Historical subscription charges, unreported regional premiums and tool charges are not reconstructed.");
+        ui.add(egui::Label::new(RichText::new("Current list-rate comparison; your subscription bill is separate.").small().weak()).wrap()).on_hover_text("Provider estimates take precedence. Otherwise cached input and cache writes are priced separately, with known speed/context tiers. One number uses provider estimates or known base rates. Missing context/cache categories can change the actual value; coverage lists unpriced or incomplete records. Rates checked 4 Dec 2026. Historical subscription charges, unreported regional premiums and tool charges are not reconstructed.");
         let mut native = 0.;
         let mut count = 0;
         let mut seen = std::collections::HashSet::new();

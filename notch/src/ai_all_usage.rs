@@ -49,7 +49,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
     let value = summary(panel, &providers);
     card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Known token value").size(13.).strong());
+            ui.label(RichText::new("Estimated token value").size(13.).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if crate::ai_chat_ui::icon_button(
                     ui,
@@ -71,7 +71,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
             });
         });
         ui.label(RichText::new(value.label()).size(30.));
-        ui.label(RichText::new("Available history · API-equivalent estimate").size(12.).color(MUTED)).on_hover_text("A token-value comparison, not your subscription bill. Provider estimates are used when returned. Otherwise verified list rates account for cached input, cache writes and known speed/context tiers. An interval means a context or cache-write category was not reported; + means some records are unpriced. Reported API spend is shown separately on each provider.");
+        ui.label(RichText::new("Available history · API-equivalent estimate").size(12.).color(MUTED)).on_hover_text("A token-value comparison, not your subscription bill. Provider estimates are used when returned. Otherwise verified list rates account for cached input, cache writes and known speed/context tiers. One number uses provider estimates or known base rates. Missing context/cache categories can change the actual value; coverage lists unpriced or incomplete records. Reported API spend is shown separately on each provider.");
         ui.horizontal_wrapped(|ui|{
             ui.label(RichText::new(format!("{} covered · {} partial · {} without a price",value.known_chats,value.partial_chats,value.chats.saturating_sub(value.known_chats+value.partial_chats))).size(11.).color(MUTED));
             ui.menu_button("Coverage",|ui|{

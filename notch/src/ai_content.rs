@@ -2,6 +2,13 @@
 use std::borrow::Cow;
 
 pub fn readable<'a>(role: &str, text: &'a str) -> Cow<'a, str> {
+    let record = message_record(role, text);
+    match crate::ai_attachments::clean(&record) {
+        Cow::Owned(text) => Cow::Owned(text),
+        Cow::Borrowed(_) => record,
+    }
+}
+fn message_record<'a>(role: &str, text: &'a str) -> Cow<'a, str> {
     if role != "user" {
         return Cow::Borrowed(text);
     }
@@ -84,6 +91,7 @@ pub fn conversation<'a>(
         .into_iter()
         .filter_map(|(role, text)| {
             let text = readable(role, text);
+            let text = crate::ai_attachments::copy_text(&text);
             (!text.trim().is_empty()).then(|| {
                 format!(
                     "{}\n\n{}",

@@ -166,7 +166,7 @@ pub fn message(
                                 .selectable(false),
                             );
                         }
-                        crate::ai_markdown::show(ui, content);
+                        crate::ai_markdown::show_user(ui, content);
                     });
                 });
         });
@@ -318,7 +318,10 @@ pub fn metrics(ctx: &egui::Context) -> serde_json::Value {
     let transcript = get("ai-transcript-rect");
     let composer = get("ai-composer-rect");
     let nav = get("ai-navigation-rect");
-    serde_json::json!({"navigation_centered":pane.zip(nav).map(|(p,n)|(p.center().x-n.center().x).abs()<2.),"navigation_inside":pane.zip(nav).map(|(p,n)|p.expand(1.).contains_rect(n)),"pane_height":pane.map(|r|r.height()),"transcript_height":transcript.map(|r|r.height()),"transcript_width":transcript.map(|r|r.width()),"visible_text_lines":transcript.map(|r|(r.height()/21.).floor()),"composer_height":composer.map(|r|r.height()),"transcript_inside":pane.zip(transcript).map(|(p,r)|p.expand(1.).contains_rect(r)),"composer_inside":pane.zip(composer).map(|(p,r)|p.expand(1.).contains_rect(r)),"transcript_above_composer":transcript.zip(composer).map(|(t,c)|t.bottom()<=c.top()),"message_text_points":TEXT_SIZE})
+    let attachment = ctx
+        .data(|d| d.get_temp::<bool>(egui::Id::new("ai-attachment-visible")))
+        .unwrap_or(false);
+    serde_json::json!({"attachment_preview_ready":attachment,"navigation_centered":pane.zip(nav).map(|(p,n)|(p.center().x-n.center().x).abs()<2.),"navigation_inside":pane.zip(nav).map(|(p,n)|p.expand(1.).contains_rect(n)),"pane_height":pane.map(|r|r.height()),"transcript_height":transcript.map(|r|r.height()),"transcript_width":transcript.map(|r|r.width()),"visible_text_lines":transcript.map(|r|(r.height()/21.).floor()),"composer_height":composer.map(|r|r.height()),"transcript_inside":pane.zip(transcript).map(|(p,r)|p.expand(1.).contains_rect(r)),"composer_inside":pane.zip(composer).map(|(p,r)|p.expand(1.).contains_rect(r)),"transcript_above_composer":transcript.zip(composer).map(|(t,c)|t.bottom()<=c.top()),"message_text_points":TEXT_SIZE})
 }
 
 #[cfg(test)]

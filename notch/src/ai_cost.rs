@@ -191,17 +191,10 @@ impl Summary {
         if self.known_chats + self.partial_chats == 0 {
             return "—".into();
         }
-        let partial = self.known_chats < self.chats;
-        if (self.high - self.low).abs() > 0.005 {
-            format!(
-                "${:.2}–${:.2}{}",
-                self.low,
-                self.high,
-                if partial { "+" } else { "" }
-            )
-        } else {
-            format!("${:.2}{}", self.low, if partial { "+" } else { "" })
-        }
+        // One consistent figure: provider estimates when reported, otherwise
+        // the value of known usage at the supported base rates. Coverage and
+        // uncertain tiers remain separate from this presentation value.
+        format!("${:.2}", self.low)
     }
 }
 pub fn chat_estimate(chat: &ChatUsage) -> Option<f64> {
@@ -230,6 +223,19 @@ pub fn compact(n: u64) -> String {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn headline_estimates_use_one_number_without_range_or_partial_suffix() {
+        let value = super::Summary {
+            low: 100.,
+            high: 120.,
+            chats: 3,
+            known_chats: 1,
+            partial_chats: 1,
+            ..Default::default()
+        };
+        assert_eq!(value.label(), "$100.00");
+        assert_eq!(super::Summary::default().label(), "—");
+    }
     #[test]
     fn missing_cache_write_metadata_is_an_interval_instead_of_a_false_exact_price() {
         let mut group = super::UsageGroup {
@@ -263,7 +269,7 @@ mod tests {
         let result = Summary::from_chats(&[chat]);
         assert_eq!(result.known_chats, 0);
         assert_eq!(result.partial_chats, 1);
-        assert_eq!(result.label(), "$4.00+");
+        assert_eq!(result.label(), "$4.00");
     }
     #[test]
     fn unknown_context_tiers_are_ranges_and_known_tiers_use_request_level_pricing() {
@@ -328,7 +334,7 @@ mod tests {
         assert_eq!(summary.partial_chats, 1);
         assert_eq!(summary.provider_values, 1);
         assert_eq!(summary.low, 8.);
-        assert_eq!(summary.label(), "$8.00+");
+        assert_eq!(summary.label(), "$8.00");
     }
     #[test]
     fn claude_cache_reads_and_both_write_ttls_are_priced_separately() {

@@ -6,9 +6,14 @@ use std::{
     path::Path,
 };
 pub fn clean(text: &str) -> Option<String> {
-    if crate::ai_content::readable("user", text).as_ref() != text {
+    let start = text.trim().trim_start_matches('[').trim_start_matches('\\');
+    if start.starts_with("<send_user_message_question_reply>")
+        || start.starts_with("&lt;send_user_message_question_reply&gt;")
+    {
         return None;
     }
+    let readable = crate::ai_content::readable("user", text);
+    let text = readable.as_ref();
     let text = text.split("My request:").nth(1).unwrap_or(text).trim();
     if text.starts_with('<') || text.starts_with("# AGENTS") {
         return None;
@@ -16,7 +21,7 @@ pub fn clean(text: &str) -> Option<String> {
     let line = text
         .lines()
         .map(str::trim)
-        .find(|s| !s.is_empty() && !s.starts_with("# Files mentioned"))?;
+        .find(|s| !s.is_empty() && !s.starts_with("# Files mentioned") && !s.starts_with("!["))?;
     let title = line
         .trim_start_matches(['#', '*', ' ', '-'])
         .split_whitespace()
@@ -105,6 +110,12 @@ mod tests {
         );
         assert_eq!(clean("  # A   clear title  "), Some("A clear title".into()));
         assert!(!fallback("project").contains("Chat 01"));
+        assert_eq!(
+            clean(
+                "Improve the layout\n\n<image name=[Image #1] path=\"C:\\Example\\image.png\"> </image>"
+            ),
+            Some("Improve the layout".into())
+        );
     }
     #[test]
     fn codex_index_names_override_ids_and_newer_names_win() {

@@ -494,6 +494,28 @@ fn main() {
 Visit https://example.com for more.
 "##.into()}];
                 }
+                if view.contains("attachments") {
+                    let path = app.ai.root.join(if view.contains("unavailable") {
+                        "missing-attachment.png"
+                    } else {
+                        "attachment-fixture.png"
+                    });
+                    if !view.contains("unavailable") {
+                        let _ = std::fs::create_dir_all(&app.ai.root);
+                        let image = image::RgbaImage::from_fn(720, 400, |x, y| {
+                            if (x / 90 + y / 80) % 2 == 0 {
+                                image::Rgba([50, 95, 115, 255])
+                            } else {
+                                image::Rgba([90, 135, 150, 255])
+                            }
+                        });
+                        let _ = image.save(&path);
+                    }
+                    session.messages=vec![
+                        crate::ai::Message{role:"user",content:format!("Can you help me improve this layout?\n\n\\<image name=[Image #1] path=\"{}\"> \\</image>\n\nKeep the controls compact.",path.display())},
+                        crate::ai::Message{role:"assistant",content:"Keep related controls together, with the conversation using the remaining space.\n\n**Next step:** simplify the header.".into()}
+                    ];
+                }
                 if view.contains("protocol") {
                     session.messages=vec![
                         crate::ai::Message{role:"user",content:"<environment_context>fixture metadata</environment_context>".into()},
@@ -5396,6 +5418,8 @@ Visit https://example.com for more.
             && (!ctx.data(|d| {
                 d.get_temp::<bool>(egui::Id::new("ai-syntax-pending"))
                     .unwrap_or(false)
+                    || d.get_temp::<bool>(egui::Id::new("ai-attachment-pending"))
+                        .unwrap_or(false)
             }) || self.preview_frames > 240)
             && !self.preview_pending
             && self.preview_stage < 79
