@@ -306,6 +306,23 @@ fn font(ui: &egui::Ui, size: f32, strong: bool, code: bool) -> FontId {
         },
     )
 }
+/// Visit offscreen text as well: egui otherwise loses a multi-label selection
+/// as soon as scrolling hides either endpoint. Painting remains clipped.
+fn selectable(ui: &mut egui::Ui, label: egui::Label) -> egui::Response {
+    let (pos, galley, response) = label.selectable(true).layout_in_ui(ui);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), galley.text())
+    });
+    egui::text_selection::LabelSelectionState::label_text_selection(
+        ui,
+        &response,
+        pos,
+        galley,
+        TEXT,
+        Stroke::NONE,
+    );
+    response
+}
 fn inline(ui: &mut egui::Ui, spans: &[Span], size: f32, heading: bool) {
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = ui.available_width();
@@ -342,7 +359,7 @@ fn inline(ui: &mut egui::Ui, spans: &[Span], size: f32, heading: bool) {
         }
     }
     let galley = ui.fonts(|f| f.layout_job(job));
-    let response = ui.add(egui::Label::new(galley.clone()).wrap().selectable(true));
+    let response = selectable(ui, egui::Label::new(galley.clone()).wrap());
     if let Some(pointer) = response.hover_pos() {
         let cursor = galley.cursor_from_pos(pointer - response.rect.min).index;
         if let Some((_, _, link)) = links
@@ -457,10 +474,9 @@ pub fn show(ui: &mut egui::Ui, source: &str) {
                                             job
                                         });
                                 job.wrap.max_width = f32::INFINITY;
-                                let response = ui.add(
-                                    egui::Label::new(job)
-                                        .wrap_mode(egui::TextWrapMode::Extend)
-                                        .selectable(true),
+                                let response = selectable(
+                                    ui,
+                                    egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend),
                                 );
                                 response.context_menu(|ui| {
                                     if ui.button("Copy code").clicked() {
@@ -522,6 +538,86 @@ pub fn show(ui: &mut egui::Ui, source: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selection_survives_scrolling_both_endpoints_out_of_view_and_still_copies() {
+        let ctx = egui::Context::default();
+        let source = (0..35)
+            .map(|i| format!("Paragraph {i:02} has readable text."))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let frame = |offset, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(340., 150.),
+                    )),
+                    events,
+                    focused: true,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("selection-regression")
+                                .vertical_scroll_offset(offset)
+                                .show(ui, |ui| show(ui, &source));
+                        });
+                },
+            )
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let initial = frame(0., vec![]);
+        let at = |prefix: &str| {
+            initial
+                .shapes
+                .iter()
+                .find_map(|s| {
+                    if let egui::Shape::Text(t) = &s.shape {
+                        t.galley.text().starts_with(prefix).then_some(t.pos)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap()
+        };
+        let start = at("Paragraph 00") + vec2(1., 8.);
+        let end = at("Paragraph 01") + vec2(150., 8.);
+        let _ = frame(
+            0.,
+            vec![egui::Event::PointerMoved(start), button(start, true)],
+        );
+        let _ = frame(0., vec![egui::Event::PointerMoved(end)]);
+        let _ = frame(0., vec![button(end, false)]);
+        assert!(egui::text_selection::LabelSelectionState::load(&ctx).has_selection());
+        let _ = frame(500., vec![]);
+        assert!(
+            egui::text_selection::LabelSelectionState::load(&ctx).has_selection(),
+            "Scrolling erased selection"
+        );
+        let out = frame(500., vec![egui::Event::Copy]);
+        let copied = out
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|c| {
+                if let egui::OutputCommand::CopyText(t) = c {
+                    Some(t)
+                } else {
+                    None
+                }
+            })
+            .expect("No copy command");
+        assert!(copied.contains("Paragraph 00"), "{copied}");
+        assert!(copied.contains("Paragraph 01"), "{copied}");
+    }
     #[test]
     fn bare_links_are_highlighted_but_code_literals_are_not_rewritten() {
         let d = parse("Visit https://example.com/docs. Use `https://example.com/code` literally.");

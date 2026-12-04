@@ -35,7 +35,7 @@ pub fn summary(panel: &Panel, providers: &[Provider]) -> crate::ai_cost::Summary
     }
     total
 }
-pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, _preview: bool) {
+pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
     let providers = providers(panel);
     if providers.is_empty() {
         ui.add_space(16.);
@@ -51,6 +51,18 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, _prev
         ui.horizontal(|ui| {
             ui.label(RichText::new("Known token value").size(13.).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::ai_chat_ui::icon_button(
+                    ui,
+                    crate::ai_chat_ui::Icon::Refresh,
+                    !Provider::ALL.iter().any(|p| panel.refreshes.checking(*p)),
+                    false,
+                    "Refresh all connected providers",
+                )
+                .clicked()
+                    && !preview
+                {
+                    panel.refresh_all(prefs, ui.ctx().clone());
+                }
                 ui.label(
                     RichText::new(format!("{} providers", providers.len()))
                         .size(12.)

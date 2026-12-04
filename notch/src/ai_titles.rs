@@ -6,6 +6,9 @@ use std::{
     path::Path,
 };
 pub fn clean(text: &str) -> Option<String> {
+    if crate::ai_content::readable("user", text).as_ref() != text {
+        return None;
+    }
     let text = text.split("My request:").nth(1).unwrap_or(text).trim();
     if text.starts_with('<') || text.starts_with("# AGENTS") {
         return None;

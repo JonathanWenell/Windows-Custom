@@ -14,6 +14,22 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
                     .strong()
                     .color(crate::ai_dashboard::provider_color(provider)),
             );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::ai_chat_ui::icon_button(
+                    ui,
+                    crate::ai_chat_ui::Icon::Refresh,
+                    !panel.refreshes.checking(provider),
+                    false,
+                    "Refresh this provider",
+                )
+                .clicked()
+                    && !preview
+                {
+                    let mut connection = prefs.clone();
+                    connection.provider = provider;
+                    panel.refresh(&connection, ui.ctx().clone());
+                }
+            });
         });
         ui.add_space(10.);
         let mut detail = prefs.clone();

@@ -41,6 +41,7 @@ pub enum Icon {
     Send,
     Stop,
     Back,
+    Refresh,
 }
 pub fn icon_button(
     ui: &mut egui::Ui,
@@ -119,6 +120,19 @@ pub fn icon_button(
             ui.painter()
                 .line_segment([c + vec2(-1., 4.), c - vec2(5., 0.)], stroke);
         }
+        Icon::Refresh => {
+            let points: Vec<_> = (0..20)
+                .map(|i| {
+                    let a = 0.4 + i as f32 * 0.26;
+                    c + vec2(a.cos(), a.sin()) * 6.
+                })
+                .collect();
+            ui.painter().add(egui::Shape::line(points, stroke));
+            ui.painter()
+                .line_segment([c + vec2(6., -1.), c + vec2(6., 4.)], stroke);
+            ui.painter()
+                .line_segment([c + vec2(6., 4.), c + vec2(1., 3.)], stroke);
+        }
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, hint));
     crate::polish::focus(ui, &response, 7.);
@@ -145,7 +159,12 @@ pub fn message(
                     ui.set_max_width((width - 20.).max(1.));
                     ui.vertical(|ui| {
                         if label {
-                            ui.label(RichText::new("You").size(11.).strong().color(MUTED));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new("You").size(11.).strong().color(MUTED),
+                                )
+                                .selectable(false),
+                            );
                         }
                         crate::ai_markdown::show(ui, content);
                     });
@@ -153,11 +172,14 @@ pub fn message(
         });
     } else {
         if label {
-            ui.label(
-                RichText::new(provider.label())
-                    .size(12.)
-                    .strong()
-                    .color(crate::ai_dashboard::provider_color(provider)),
+            ui.add(
+                egui::Label::new(
+                    RichText::new(provider.label())
+                        .size(12.)
+                        .strong()
+                        .color(crate::ai_dashboard::provider_color(provider)),
+                )
+                .selectable(false),
             );
             ui.add_space(3.);
         }
@@ -173,6 +195,13 @@ pub fn transcript<'a>(
     stick: bool,
     provider: crate::ai::Provider,
 ) -> Rect {
+    let id = egui::Id::new(id);
+    let offset_id = id.with("selection-scroll-offset");
+    let messages: Vec<_> = messages
+        .into_iter()
+        .map(|(role, text)| (role, crate::ai_content::readable(role, text)))
+        .filter(|(_, text)| !text.trim().is_empty())
+        .collect();
     let mut pane = child(ui, rect, "transcript-pane");
     let mut scroll = egui::ScrollArea::vertical()
         .id_salt(id)
@@ -181,6 +210,37 @@ pub fn transcript<'a>(
         .auto_shrink([false, false])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .stick_to_bottom(stick);
+    let edge = ui.input(|i| {
+        if !i.pointer.primary_down()
+            || !i.pointer.is_decidedly_dragging()
+            || !i.pointer.press_origin().is_some_and(|p| rect.contains(p))
+        {
+            return 0.;
+        }
+        let Some(p) = i.pointer.interact_pos() else {
+            return 0.;
+        };
+        if p.x < rect.left() - 16. || p.x > rect.right() + 16. {
+            return 0.;
+        }
+        let band = 28.;
+        if p.y < rect.top() + band {
+            -((rect.top() + band - p.y) / band).clamp(0., 2.)
+        } else if p.y > rect.bottom() - band {
+            ((p.y - (rect.bottom() - band)) / band).clamp(0., 2.)
+        } else {
+            0.
+        }
+    });
+    if edge != 0. && egui::text_selection::LabelSelectionState::load(ui.ctx()).has_selection() {
+        let offset = ui
+            .ctx()
+            .data(|d| d.get_temp::<f32>(offset_id))
+            .unwrap_or(0.);
+        let dt = ui.input(|i| i.stable_dt).clamp(0.001, 0.05);
+        scroll = scroll.vertical_scroll_offset((offset + edge * 420. * dt).max(0.));
+        ui.ctx().request_repaint();
+    }
     if ui.ctx().data(|d| {
         d.get_temp::<bool>(egui::Id::new("ai-preview-transcript-top"))
             .unwrap_or(false)
@@ -190,13 +250,30 @@ pub fn transcript<'a>(
     let result = scroll.show(&mut pane, |ui| {
         ui.set_width(rect.width());
         let mut previous = None;
-        for (role, text) in messages {
-            message(ui, role == "user", text, provider, previous != Some(role));
-            previous = Some(role);
+        for (role, text) in &messages {
+            message(ui, *role == "user", text, provider, previous != Some(*role));
+            previous = Some(*role);
         }
     });
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(egui::Id::new("ai-scroll-offset"), result.state.offset.y));
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(egui::Id::new("ai-scroll-offset"), result.state.offset.y);
+        d.insert_temp(offset_id, result.state.offset.y);
+    });
+    if rect.contains(ui.input(|i| i.pointer.hover_pos().unwrap_or(egui::Pos2::ZERO)))
+        && ui.input_mut(|i| {
+            i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::C)
+        })
+    {
+        if !ui.ctx().data(|d| {
+            d.get_temp::<bool>(egui::Id::new("ai-render-preview"))
+                .unwrap_or(false)
+        }) {
+            ui.ctx().copy_text(crate::ai_content::conversation(
+                messages.iter().map(|(role, text)| (*role, text.as_ref())),
+                provider,
+            ));
+        }
+    }
     result.inner_rect
 }
 pub fn empty(ui: &mut egui::Ui, rect: Rect, provider: &str) {
@@ -240,12 +317,79 @@ pub fn metrics(ctx: &egui::Context) -> serde_json::Value {
     let pane = get("ai-pane-rect");
     let transcript = get("ai-transcript-rect");
     let composer = get("ai-composer-rect");
-    serde_json::json!({"pane_height":pane.map(|r|r.height()),"transcript_height":transcript.map(|r|r.height()),"transcript_width":transcript.map(|r|r.width()),"visible_text_lines":transcript.map(|r|(r.height()/21.).floor()),"composer_height":composer.map(|r|r.height()),"transcript_inside":pane.zip(transcript).map(|(p,r)|p.expand(1.).contains_rect(r)),"composer_inside":pane.zip(composer).map(|(p,r)|p.expand(1.).contains_rect(r)),"transcript_above_composer":transcript.zip(composer).map(|(t,c)|t.bottom()<=c.top()),"message_text_points":TEXT_SIZE})
+    let nav = get("ai-navigation-rect");
+    serde_json::json!({"navigation_centered":pane.zip(nav).map(|(p,n)|(p.center().x-n.center().x).abs()<2.),"navigation_inside":pane.zip(nav).map(|(p,n)|p.expand(1.).contains_rect(n)),"pane_height":pane.map(|r|r.height()),"transcript_height":transcript.map(|r|r.height()),"transcript_width":transcript.map(|r|r.width()),"visible_text_lines":transcript.map(|r|(r.height()/21.).floor()),"composer_height":composer.map(|r|r.height()),"transcript_inside":pane.zip(transcript).map(|(p,r)|p.expand(1.).contains_rect(r)),"composer_inside":pane.zip(composer).map(|(p,r)|p.expand(1.).contains_rect(r)),"transcript_above_composer":transcript.zip(composer).map(|(t,c)|t.bottom()<=c.top()),"message_text_points":TEXT_SIZE})
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dragging_at_the_transcript_edge_scrolls_without_losing_the_original_selection() {
+        let ctx = egui::Context::default();
+        let text = (0..60)
+            .map(|i| format!("Paragraph {i:02} to select across the conversation."))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let frame = |events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400., 200.))),
+                    events,
+                    focused: true,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            transcript(
+                                ui,
+                                ui.available_rect_before_wrap(),
+                                "edge-selection",
+                                [("assistant", text.as_str())],
+                                false,
+                                crate::ai::Provider::Claude,
+                            );
+                        });
+                },
+            )
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let start = pos2(1., 36.);
+        let edge = pos2(240., 198.);
+        let _ = frame(vec![]);
+        let _ = frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
+        let _ = frame(vec![egui::Event::PointerMoved(edge)]);
+        for _ in 0..55 {
+            let _ = frame(vec![]);
+        }
+        let offset = ctx
+            .data(|d| d.get_temp::<f32>(egui::Id::new("ai-scroll-offset")))
+            .unwrap();
+        assert!(offset > 200., "{offset}");
+        let _ = frame(vec![button(edge, false)]);
+        let out = frame(vec![egui::Event::Copy]);
+        let copied = out
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|c| {
+                if let egui::OutputCommand::CopyText(t) = c {
+                    Some(t)
+                } else {
+                    None
+                }
+            })
+            .expect("No copy command");
+        assert!(copied.contains("Paragraph 00"), "{copied}");
+        assert!(copied.contains("Paragraph 05"), "{copied}");
+    }
     #[test]
     fn narrow_chats_keep_all_their_width_and_wide_chats_get_a_bounded_sidebar() {
         for width in [340., 452., 520., 639., 640., 872., 1372.] {

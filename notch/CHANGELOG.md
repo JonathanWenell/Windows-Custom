@@ -1,3 +1,11 @@
+0.36.0 · Chats that stay readable
+
+- Fixed chat selection being cleared when scrolling hides an endpoint. Selection can span paragraphs, messages and code; dragging near the transcript edges scrolls it.
+- Added Copy conversation to conversation options and Ctrl+Shift+C while pointing at the transcript. The complete currently loaded conversation is copied with speaker labels and Markdown/code intact. No persistent copy buttons were added.
+- Internal question-reply envelopes now show readable questions and answers. Context-only records stay hidden; older exports with malformed nested IDs recover valid answers. Provider history files remain untouched.
+- The AI navigation contains only centered Chat, Overview, Connection and Saved buttons on every page. The global provider menu and All AI label are removed. Provider tabs stay on the left inside Chat, alongside model/effort controls when space allows.
+- Connection displays ChatGPT, Claude, OpenRouter and Local together, with independent status/actions and collapsible configuration. Editing a card preserves the Chat provider and draft. Overview and Saved keep their all-provider views.
+
 0.35.0 · Clearer conversations
 
 - AI chat fills the notch, with a pinned compact composer, no transcript container or message copy buttons, and no repeated helper footers. Model/effort controls adapt to the available width; the sidebar uses readable two-line conversation names.

@@ -99,6 +99,7 @@ pub fn parse(v: &Value) -> Result<Vec<ArchivedChat>, String> {
     }
 }
 fn push(messages: &mut Vec<SavedMessage>, role: &str, text: String) {
+    let text = crate::ai_content::readable(role, &text);
     if !text.trim().is_empty() {
         messages.push(SavedMessage {
             role: role.into(),

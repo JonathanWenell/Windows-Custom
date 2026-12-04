@@ -7,6 +7,8 @@ mod ai_chat_ui;
 mod ai_claude;
 mod ai_cli;
 mod ai_codex;
+mod ai_connections;
+mod ai_content;
 mod ai_cost;
 mod ai_dashboard;
 mod ai_discovery;

@@ -494,6 +494,13 @@ fn main() {
 Visit https://example.com for more.
 "##.into()}];
                 }
+                if view.contains("protocol") {
+                    session.messages=vec![
+                        crate::ai::Message{role:"user",content:"<environment_context>fixture metadata</environment_context>".into()},
+                        crate::ai::Message{role:"user",content:r#"<send_user_message_question_reply>[{"questionItemId":"internal-fixture","question":"Which AI connections should be available?","answer":"Let the user choose ChatGPT, Claude, OpenRouter or local models."}]</send_user_message_question_reply>"#.into()},
+                        crate::ai::Message{role:"assistant",content:"All four connections are available. Choose a provider on the left to continue.\n\n- Your chats stay with their provider.\n- Copy the conversation from its options menu.".into()}
+                    ];
+                }
                 if view.contains("draft") {
                     session.draft = "A long draft should stay inside the composer. ".repeat(90);
                 }

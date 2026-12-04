@@ -1,4 +1,4 @@
-WINDOWS CUSTOM · NOTCH 0.35.0 — Rust desktop companion for Windows
+WINDOWS CUSTOM · NOTCH 0.36.0 — Rust desktop companion for Windows
 
 RUN
 Double-click Run.cmd. It opens the current build, refreshes the stable Notch.exe
@@ -9,6 +9,12 @@ You can also use the per-user Windows installer and its Start menu shortcut.
 No .NET runtime, browser, web server or account is required to run Notch.
 
 WHAT'S NEW
+0.36 keeps chat selections while scrolling, adds edge-drag selection scrolling,
+and offers Copy conversation in the options menu (Ctrl+Shift+C over the chat).
+Internal question-reply records become readable answers. Connection shows all
+four providers together. The main AI tabs are centered across every page; Chat
+provider tabs sit on the left without a global provider dropdown.
+
 0.35 adds structured AI replies: headings, lists, links, tables and coloured code.
 The chat fills the notch with a pinned composer and a quieter two-line chat list.
 Overview brings connected providers together with distinct colours. Usage values

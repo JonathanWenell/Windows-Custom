@@ -127,6 +127,17 @@ pub fn reader(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, pre
             restore(panel, prefs, &chat);
         }
         ui.menu_button("More…", |ui| {
+            if ui.button("Copy conversation").clicked() {
+                if !preview {
+                    ui.ctx().copy_text(crate::ai_content::conversation(
+                        chat.messages
+                            .iter()
+                            .map(|m| (m.role.as_str(), m.content.as_str())),
+                        chat.provider,
+                    ));
+                }
+                ui.close();
+            }
             if ui.button("View usage").clicked() {
                 prefs.provider = chat.provider;
                 panel.overview_notch = true;

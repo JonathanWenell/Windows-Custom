@@ -4,6 +4,55 @@ use crate::{
 };
 use egui::{Color32, Rect, RichText, pos2, vec2};
 const MUTED: Color32 = Color32::from_rgb(151, 151, 158);
+fn provider_tabs(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences) {
+    let old = prefs.provider;
+    ui.add_enabled_ui(!panel.busy(), |ui| {
+        ui.horizontal(|ui| {
+            for provider in Provider::ALL {
+                let label = if provider == Provider::Local {
+                    "Local"
+                } else {
+                    provider.label()
+                };
+                ui.selectable_value(
+                    &mut prefs.provider,
+                    provider,
+                    RichText::new(label).size(12.),
+                );
+            }
+        });
+    });
+    if old != prefs.provider {
+        panel.provider_changed();
+    }
+}
+pub fn conversation_text(panel: &Panel, prefs: &Preferences) -> String {
+    if let Some(view) = &panel.local_view {
+        return crate::ai_content::conversation(
+            view.messages.iter().map(|m| (m.role, m.content.as_str())),
+            view.chat.provider,
+        );
+    }
+    if let Some(chat) = panel
+        .archives
+        .iter()
+        .find(|c| Some(c.id) == panel.archive_view)
+    {
+        return crate::ai_content::conversation(
+            chat.messages
+                .iter()
+                .map(|m| (m.role.as_str(), m.content.as_str())),
+            chat.provider,
+        );
+    }
+    crate::ai_content::conversation(
+        panel.conversations[prefs.provider.index()]
+            .messages
+            .iter()
+            .map(|m| (m.role, m.content.as_str())),
+        prefs.provider,
+    )
+}
 pub fn model_picker(ui: &mut egui::Ui, panel: &Panel, prefs: &mut Preferences) {
     let session = &panel.conversations[prefs.provider.index()];
     let mut models = session.models.clone();
@@ -50,8 +99,20 @@ pub fn show(
 ) {
     let rect = ui.available_rect_before_wrap();
     let narrow = rect.width() < chat_ui::DOCK_AT;
-    let toolbar = Rect::from_min_size(rect.min, vec2(rect.width(), 32.));
-    let reading = panel.local_view.is_some() || panel.archive_view.is_some();
+    let inline_providers = rect.width() >= 700.;
+    let provider_height = if inline_providers { 0. } else { 32. };
+    if !inline_providers {
+        let mut providers = chat_ui::child(
+            ui,
+            Rect::from_min_size(rect.min, vec2(rect.width(), 28.)),
+            "chat-providers",
+        );
+        provider_tabs(&mut providers, panel, prefs);
+    }
+    let toolbar = Rect::from_min_size(
+        rect.min + vec2(0., provider_height),
+        vec2(rect.width(), 32.),
+    );
     let mut tools = chat_ui::child(ui, toolbar, "workspace-tools");
     let action_width = 94.;
     let mut controls = chat_ui::child(
@@ -102,6 +163,16 @@ pub fn show(
         let more = chat_ui::icon_button(ui, Icon::More, true, false, "Conversation options");
         egui::Popup::menu(&more).show(|ui| {
             if ui
+                .button("Copy conversation")
+                .on_hover_text("Ctrl+Shift+C while pointing at the transcript")
+                .clicked()
+            {
+                if !preview {
+                    ui.ctx().copy_text(conversation_text(panel, prefs));
+                }
+                ui.close();
+            }
+            if ui
                 .add_enabled(
                     !panel.busy() && !panel.archive_busy(),
                     egui::Button::new("Archive current chat"),
@@ -128,6 +199,11 @@ pub fn show(
         "chat-model-tools",
     );
     model_ui.horizontal(|ui| {
+        if inline_providers {
+            provider_tabs(ui, panel, prefs);
+            ui.add_space(8.);
+        }
+        let reading = panel.local_view.is_some() || panel.archive_view.is_some();
         if reading {
             let title = panel
                 .local_view

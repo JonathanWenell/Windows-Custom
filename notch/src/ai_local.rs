@@ -467,6 +467,7 @@ pub fn load(chat: LocalChat) -> Result<Loaded, String> {
                 v["payload"]["id"].as_str().unwrap_or("").to_owned(),
             )
         };
+        let content = crate::ai_content::readable(role, &content).into_owned();
         if !matches!(role, "user" | "assistant")
             || content.trim().is_empty()
             || (!key.is_empty() && !seen.insert(key))
