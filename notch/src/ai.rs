@@ -1089,8 +1089,11 @@ mod tests {
         let server=std::thread::spawn(move||{
             let until=std::time::Instant::now()+std::time::Duration::from_secs(5);
             let mut socket=loop{match listener.accept(){Ok((s,_))=>break s,Err(e)if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(std::time::Instant::now()<until);std::thread::sleep(std::time::Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+            // Windows can inherit FIONBIO from this nonblocking listener. The
+            // accepted stream must block while a request arrives in fragments.
+            socket.set_nonblocking(false).unwrap();
             socket.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();let mut reader=BufReader::new(socket.try_clone().unwrap());let mut headers=String::new();
-            loop{let mut line=String::new();reader.read_line(&mut line).unwrap();if line=="\r\n"{break;}headers.push_str(&line);}
+            loop{let mut line=String::new();assert!(reader.read_line(&mut line).unwrap()>0,"Client closed before completing the request headers");if line=="\r\n"{break;}headers.push_str(&line);}
             let size=headers.lines().find_map(|l|l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v|v.trim().parse::<usize>().ok())).unwrap();
             let mut body=vec![0;size];reader.read_exact(&mut body).unwrap();let body:serde_json::Value=serde_json::from_slice(&body).unwrap();assert_eq!(body["messages"].as_array().unwrap().len(),2);assert_eq!(body["messages"][1]["content"],"Revised prompt");
             let reply="{\"message\":{\"content\":\"New reply\"},\"done\":true,\"prompt_eval_count\":3,\"eval_count\":2}\n";
