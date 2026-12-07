@@ -1,10 +1,12 @@
 [package]
 name = "notch"
-version = "0.39.1"
+version = "0.40.0"
 edition = "2024"
 description = "A local Rust desktop notch for Windows"
 
 [dependencies]
+ical = "=0.11.0"
+rrule = { version = "=0.14.0", default-features = false, features = ["exrule"] }
 velopack = { version = "=1.2.161", features = ["public-utils"] }
 semver = "=1.0.28"
 pulldown-cmark = { version = "=0.13.6", default-features = false }
@@ -34,6 +36,7 @@ windows = { version = "0.61", features = [
   "Win32_System_Memory", "Win32_System_Power", "Win32_System_Threading",
   "Win32_System_Shutdown", "Win32_System_RemoteDesktop",
   "Win32_System_Registry",
+  "Win32_Storage_FileSystem",
   "Win32_System_JobObjects",
   "Win32_UI_Accessibility",
   "Win32_System_Ole", "Win32_UI_Controls",

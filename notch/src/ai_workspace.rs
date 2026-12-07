@@ -173,6 +173,34 @@ pub fn show(
         }
         let more = chat_ui::icon_button(ui, Icon::More, true, false, "Conversation options");
         egui::Popup::menu(&more).show(|ui| {
+            if ui.button("Find in conversation · Ctrl+F").clicked() {
+                panel.tools.find.open = true;
+                panel.tools.find.focus = true;
+                ui.close();
+            }
+            let live = panel.local_view.is_none() && panel.archive_view.is_none();
+            let last = panel.conversations[prefs.provider.index()]
+                .messages
+                .len()
+                .saturating_sub(1);
+            let ready = live
+                && !panel.busy()
+                && !panel.archive_busy()
+                && panel.conversations[prefs.provider.index()]
+                    .messages
+                    .iter()
+                    .any(|m| m.role == "user");
+            for (label, action) in [
+                ("Edit last message", crate::ai_tools::Action::Edit(last)),
+                ("Retry last reply", crate::ai_tools::Action::Retry(last)),
+                ("Compare models…", crate::ai_tools::Action::Compare(last)),
+            ] {
+                if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
+                    crate::ai_tools::dispatch(panel, prefs, action, ui.ctx(), preview);
+                    ui.close();
+                }
+            }
+            ui.separator();
             ui.label(RichText::new("Reading").size(12.).color(MUTED));
             ui.add(egui::Slider::new(&mut prefs.chat_text_size, 13..=18).text("Text size"));
             ui.separator();
@@ -234,7 +262,23 @@ pub fn show(
             ui.add(egui::Label::new(RichText::new(title).size(14.).strong()).truncate());
         }
     });
-    let content = Rect::from_min_max(pos2(rect.left(), toolbar.bottom() + 10.), rect.max);
+    let below = Rect::from_min_max(pos2(rect.left(), toolbar.bottom() + 10.), rect.max);
+    let search = if !panel.tools.compare.open {
+        crate::ai_tools::find_bar(ui, panel, prefs, below)
+    } else {
+        0.
+    };
+    let content = Rect::from_min_max(pos2(rect.left(), below.top() + search), rect.max);
+    if panel.tools.compare.open {
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new("ai-find-query"), String::new());
+            d.insert_temp(egui::Id::new("ai-message-editable"), false);
+        });
+        let mut pane = chat_ui::child(ui, content, "comparison-workspace");
+        crate::ai_compare::show(&mut pane, panel, preview);
+        ui.advance_cursor_after_rect(rect);
+        return;
+    }
     if narrow && panel.sidebar_narrow_open {
         let mut pane = chat_ui::child(ui, content, "narrow-chat-list");
         sidebar(&mut pane, panel, prefs, preview, true);

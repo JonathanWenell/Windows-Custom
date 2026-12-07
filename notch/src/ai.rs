@@ -133,6 +133,34 @@ impl Preferences {
             Provider::Local => &self.local_model,
         }
     }
+    pub fn effort(&self) -> &str {
+        match self.provider {
+            Provider::Codex => &self.codex_effort,
+            Provider::Claude => &self.claude_effort,
+            Provider::OpenRouter => &self.openrouter_effort,
+            Provider::Local => "",
+        }
+    }
+    pub fn set_model(&mut self, model: String) {
+        if self.model() == model {
+            return;
+        }
+        match self.provider {
+            Provider::Codex => {
+                self.codex_model = model;
+                self.codex_effort.clear();
+            }
+            Provider::Claude => {
+                self.claude_model = model;
+                self.claude_effort.clear();
+            }
+            Provider::OpenRouter => {
+                self.openrouter_model = model;
+                self.openrouter_effort.clear();
+            }
+            Provider::Local => self.local_model = model,
+        }
+    }
 }
 #[derive(Clone, Serialize)]
 pub struct Message {
@@ -317,6 +345,7 @@ pub enum LocalEvent {
     ),
 }
 pub struct Panel {
+    pub tools: crate::ai_tools::Tools,
     pub library: [Vec<crate::ai_local::LocalChat>; 4],
     pub library_checked: [bool; 4],
     pub library_error: String,
@@ -363,6 +392,7 @@ impl Panel {
         };
         Self {
             root: root.clone(),
+            tools: Default::default(),
             library: std::array::from_fn(|_| vec![]),
             library_checked: [false; 4],
             library_error: String::new(),
@@ -472,7 +502,7 @@ impl Panel {
         });
     }
     pub fn busy(&self) -> bool {
-        self.work.is_some()
+        self.work.is_some() || self.tools.compare.busy()
     }
     pub fn import_export(&mut self, path: PathBuf, ctx: egui::Context) {
         if self.archive_busy() || self.archive_read_only {
@@ -499,7 +529,11 @@ impl Panel {
     pub fn archive_busy(&self) -> bool {
         self.archive_rx.is_some()
     }
-    fn save_archives(&mut self, chats: Vec<crate::ai_archive::ArchivedChat>, ctx: egui::Context) {
+    pub(crate) fn save_archives(
+        &mut self,
+        chats: Vec<crate::ai_archive::ArchivedChat>,
+        ctx: egui::Context,
+    ) {
         let root = self.root.clone();
         let (tx, rx) = mpsc::channel();
         self.archive_rx = Some(rx);
@@ -522,7 +556,15 @@ impl Panel {
         }
         let now = chrono::Utc::now();
         let id = now.timestamp_micros().max(0) as u64;
-        let title = crate::ai_titles::current(&s.messages);
+        let title = format!(
+            "{}{}",
+            crate::ai_titles::current(&s.messages),
+            if self.tools.pending.is_some() {
+                " · Earlier version"
+            } else {
+                ""
+            }
+        );
         let effort: &str = match prefs.provider {
             Provider::Codex => &prefs.codex_effort,
             Provider::Claude => &prefs.claude_effort,
@@ -612,7 +654,7 @@ impl Panel {
         self.key_input.zeroize();
     }
     pub fn generating(&self) -> bool {
-        self.work.as_ref().is_some_and(|w| w.chat)
+        self.work.as_ref().is_some_and(|w| w.chat) || self.tools.compare.busy()
     }
     pub fn stopping(&self) -> bool {
         self.work
@@ -620,6 +662,7 @@ impl Panel {
             .is_some_and(|w| w.cancel.load(Ordering::Relaxed))
     }
     pub fn cancel(&mut self) {
+        self.tools.compare.cancel();
         if let Some(work) = &self.work {
             work.cancel.store(true, Ordering::Relaxed);
         }
@@ -642,6 +685,11 @@ impl Panel {
         Some(Sink { tx, ctx, cancel })
     }
     pub fn poll(&mut self, _ctx: &egui::Context) {
+        for (provider, model, usage) in self.tools.compare.poll() {
+            self.conversations[provider.index()]
+                .metrics
+                .record(&model, &usage);
+        }
         for (provider, event) in self.refreshes.poll() {
             let session = &mut self.conversations[provider.index()];
             match event {
@@ -721,10 +769,17 @@ impl Panel {
                         s.usage = Usage::default();
                     }
                     self.archive_error.clear();
+                    if let Some(pending) = self.tools.pending.take() {
+                        self.conversations[pending.prefs.provider.index()].messages =
+                            pending.messages;
+                        self.tools.edit = None;
+                        self.start_reply(&pending.prefs, _ctx.clone());
+                    }
                 }
                 Err(e) => {
                     self.archive_clear = None;
                     self.archive_error = e;
+                    self.tools.pending = None;
                 }
             }
         }
@@ -872,6 +927,10 @@ impl Panel {
             role: "user",
             content: draft,
         });
+        self.start_reply(prefs, ctx);
+    }
+    fn start_reply(&mut self, prefs: &Preferences, ctx: egui::Context) {
+        let session = &mut self.conversations[prefs.provider.index()];
         let messages = bounded_history(&session.messages);
         session.messages.push(Message {
             role: "assistant",
@@ -893,6 +952,44 @@ impl Panel {
             };
             sink.send(Event::Finished(result));
         });
+    }
+    pub fn branch_reply(
+        &mut self,
+        prefs: &Preferences,
+        index: usize,
+        replacement: Option<String>,
+        ctx: egui::Context,
+    ) {
+        if self.busy() || !self.archive_writable() {
+            return;
+        }
+        let session = &mut self.conversations[prefs.provider.index()];
+        if session.messages.get(index).is_none_or(|m| m.role != "user") {
+            return;
+        }
+        if prefs.provider == Provider::Local && prefs.model().trim().is_empty() {
+            session.error = "Choose a local model first.".into();
+            return;
+        }
+        let mut messages = session.messages[..=index].to_vec();
+        if let Some(text) = replacement {
+            if text.trim().is_empty() || text.len() > 32 * 1024 {
+                session.error = "Keep messages between 1 character and 32 KB.".into();
+                return;
+            }
+            messages[index].content = text.trim().to_owned();
+        }
+        // The original, including any unsent draft, must be saved before branching.
+        self.tools.pending = Some(crate::ai_tools::Pending {
+            prefs: prefs.clone(),
+            messages,
+        });
+        self.archive_current(prefs, ctx);
+        if self.archive_busy() {
+            self.archive_clear = None;
+        } else {
+            self.tools.pending = None;
+        }
     }
     pub fn refresh(&mut self, prefs: &Preferences, ctx: egui::Context) {
         self.checked[prefs.provider.index()] = true;
@@ -985,6 +1082,95 @@ pub fn read_key(root: &std::path::Path) -> Result<zeroize::Zeroizing<String>, St
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn edited_branch_sends_only_the_revised_context_and_keeps_the_draft() {
+        use std::{io::{BufRead,BufReader,Read,Write},net::TcpListener};
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();let port=listener.local_addr().unwrap().port();listener.set_nonblocking(true).unwrap();
+        let server=std::thread::spawn(move||{
+            let until=std::time::Instant::now()+std::time::Duration::from_secs(5);
+            let mut socket=loop{match listener.accept(){Ok((s,_))=>break s,Err(e)if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(std::time::Instant::now()<until);std::thread::sleep(std::time::Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+            socket.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();let mut reader=BufReader::new(socket.try_clone().unwrap());let mut headers=String::new();
+            loop{let mut line=String::new();reader.read_line(&mut line).unwrap();if line=="\r\n"{break;}headers.push_str(&line);}
+            let size=headers.lines().find_map(|l|l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v|v.trim().parse::<usize>().ok())).unwrap();
+            let mut body=vec![0;size];reader.read_exact(&mut body).unwrap();let body:serde_json::Value=serde_json::from_slice(&body).unwrap();assert_eq!(body["messages"].as_array().unwrap().len(),2);assert_eq!(body["messages"][1]["content"],"Revised prompt");
+            let reply="{\"message\":{\"content\":\"New reply\"},\"done\":true,\"prompt_eval_count\":3,\"eval_count\":2}\n";
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",reply.len()).unwrap();
+        });
+        let root=std::env::temp_dir().join(format!("notch-branch-stream-{}",std::process::id()));let mut panel=super::Panel::new(root.clone());
+        let prefs=super::Preferences{provider:super::Provider::Local,local_url:format!("http://127.0.0.1:{port}"),local_model:"fixture".into(),..Default::default()};
+        panel.conversations[3].messages=vec![super::Message{role:"user",content:"Original".into()},super::Message{role:"assistant",content:"Original reply".into()}];panel.conversations[3].draft="Unsent next message".into();
+        panel.branch_reply(&prefs,0,Some("Revised prompt".into()),egui::Context::default());
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(5);
+        while panel.archive_busy()||panel.busy(){panel.poll(&egui::Context::default());assert!(std::time::Instant::now()<deadline);std::thread::sleep(std::time::Duration::from_millis(5));}
+        server.join().unwrap();assert_eq!(panel.conversations[3].draft,"Unsent next message");assert_eq!(panel.conversations[3].messages[1].content,"New reply");assert_eq!(panel.archives[0].messages[1].content,"Original reply");assert_eq!(panel.archives[0].draft,"Unsent next message");std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn edits_save_the_original_and_do_not_touch_an_unsent_draft_before_success() {
+        let root = std::env::temp_dir().join(format!("notch-branch-safe-{}", std::process::id()));
+        let mut p = super::Panel::new(root.clone());
+        let prefs = super::Preferences::default();
+        p.conversations[0].messages = vec![
+            super::Message {
+                role: "user",
+                content: "Original".into(),
+            },
+            super::Message {
+                role: "assistant",
+                content: "Original reply".into(),
+            },
+        ];
+        p.conversations[0].draft = "Keep this draft".into();
+        p.branch_reply(&prefs, 0, Some("Edited".into()), egui::Context::default());
+        assert_eq!(p.conversations[0].messages[0].content, "Original");
+        assert_eq!(p.conversations[0].draft, "Keep this draft");
+        let pending = p.tools.pending.take().unwrap();
+        assert_eq!(pending.messages.len(), 1);
+        assert_eq!(pending.messages[0].content, "Edited");
+        let saved = p
+            .archive_rx
+            .take()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved[0].messages[1].content, "Original reply");
+        assert_eq!(saved[0].draft, "Keep this draft");
+        assert!(saved[0].title.contains("Earlier version"));
+        assert_eq!(crate::ai_archive::load(&root).unwrap().len(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn failed_branch_save_never_replaces_messages_or_starts_a_request() {
+        let root =
+            std::env::temp_dir().join(format!("notch-branch-failure-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut p = super::Panel::new(root.clone());
+        std::fs::write(root.join("AI"), "blocked directory fixture").unwrap();
+        p.conversations[0].messages = vec![super::Message {
+            role: "user",
+            content: "Original".into(),
+        }];
+        p.conversations[0].draft = "Draft".into();
+        p.branch_reply(
+            &super::Preferences::default(),
+            0,
+            Some("Changed".into()),
+            egui::Context::default(),
+        );
+        for _ in 0..100 {
+            p.poll(&egui::Context::default());
+            if !p.archive_busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!p.busy());
+        assert!(p.tools.pending.is_none());
+        assert!(!p.archive_error.is_empty());
+        assert_eq!(p.conversations[0].messages[0].content, "Original");
+        assert_eq!(p.conversations[0].draft, "Draft");
+        std::fs::remove_dir_all(root).unwrap();
+    }
     use super::*;
     use std::time::Duration;
     #[test]

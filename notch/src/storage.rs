@@ -121,6 +121,9 @@ fn ordinary(path: &Path, directory: bool) -> Result<(), String> {
 }
 fn has_data(root: &Path) -> bool {
     root.join("AI/chats.enc").exists()
+        || root.join("Notes/notes.enc").exists()
+        || root.join("Calendar/calendars.enc").exists()
+        || root.join("Transfers/history.enc").exists()
         || root.join("settings.json").exists()
         || root.join("history.enc").exists()
         || root
@@ -145,6 +148,27 @@ fn copy_data(source: &Path, destination: &Path) -> Result<usize, String> {
             count += 1;
         }
     }
+    let notes = source.join("Notes/notes.enc");
+    if notes.exists() {
+        ordinary(&source.join("Notes"), true)?;
+        ordinary(&notes, false)?;
+        if fs::metadata(&notes)
+            .map_err(|_| "Couldn't read notes.")?
+            .len()
+            > 3 * 1024 * 1024
+        {
+            return Err("Notes exceed the size limit.".into());
+        }
+        fs::create_dir(destination.join("Notes"))
+            .map_err(|_| "Couldn't create the notes backup folder.")?;
+        fs::copy(&notes, destination.join("Notes/notes.enc"))
+            .map_err(|_| "Couldn't back up notes.")?;
+        count += 1;
+    }
+    let calendar=source.join("Calendar/calendars.enc");
+    if calendar.exists(){ordinary(&source.join("Calendar"),true)?;ordinary(&calendar,false)?;if fs::metadata(&calendar).map_err(|_|"Couldn't read calendars.")?.len()>48*1024*1024{return Err("Calendar data exceeds the size limit.".into());}fs::create_dir(destination.join("Calendar")).map_err(|_|"Couldn't create the calendar backup folder.")?;fs::copy(&calendar,destination.join("Calendar/calendars.enc")).map_err(|_|"Couldn't back up calendars.")?;count+=1;}
+    let transfers=source.join("Transfers/history.enc");
+    if transfers.exists(){ordinary(&source.join("Transfers"),true)?;ordinary(&transfers,false)?;if fs::metadata(&transfers).map_err(|_|"Couldn't read transfers.")?.len()>1024*1024{return Err("Transfer history exceeds its size limit.".into());}fs::create_dir(destination.join("Transfers")).map_err(|_|"Couldn't create the transfer backup folder.")?;fs::copy(&transfers,destination.join("Transfers/history.enc")).map_err(|_|"Couldn't back up transfer history.")?;count+=1;}
     let archive = source.join("AI/chats.enc");
     if archive.exists() {
         ordinary(&source.join("AI"), true)?;
@@ -257,6 +281,13 @@ pub fn validate_import(root: &Path) -> Result<(), String> {
             |_| "A saved image is missing or isn't a regular file. Nothing was replaced.",
         )?;
     }
+    if root.join("Notes/notes.enc").exists() {
+        ordinary(&root.join("Notes"), true)?;
+        ordinary(&root.join("Notes/notes.enc"), false)?;
+        crate::notes::load(root)?;
+    }
+    if root.join("Calendar/calendars.enc").exists(){ordinary(&root.join("Calendar"),true)?;ordinary(&root.join("Calendar/calendars.enc"),false)?;crate::calendar::load(root)?;}
+    if root.join("Transfers/history.enc").exists(){ordinary(&root.join("Transfers"),true)?;ordinary(&root.join("Transfers/history.enc"),false)?;crate::transfers::load(root)?;}
     let archives = root.join("AI/chats.enc");
     if archives.exists() {
         ordinary(&root.join("AI"), true)?;

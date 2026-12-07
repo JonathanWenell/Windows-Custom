@@ -56,3 +56,9 @@ A Connected badge means sign-in/engine verification succeeded. The old partial s
 [Claude CLI](https://code.claude.com/docs/en/cli-reference), [Codex configuration](https://developers.openai.com/codex/config-reference/), [OpenRouter limits](https://openrouter.ai/docs/api/reference/limits), [Ollama chat](https://docs.ollama.com/api/chat).
 
 [Codex account interface](https://learn.chatgpt.com/docs/app-server), [CLI sign-in status](https://learn.chatgpt.com/docs/developer-commands), [OpenAI pricing used for estimates](https://developers.openai.com/api/docs/pricing).
+## Conversation tools
+
+Use Ctrl+F or the conversation options menu to find text in the loaded transcript. Enter/Shift+Enter moves through matches; Escape closes find. Right-click a user message for Edit and resend, or an assistant message for Retry reply. Notch saves the complete previous conversation and its unsent draft as an encrypted earlier version before changing the branch. If that save fails, nothing is sent. PC and saved readers remain snapshots/readers; their source histories are never edited.
+
+Compare models starts two explicitly requested replies from the selected user turn. Each model has its own effort setting, result, error and cancellation state. Opening comparison settings does not start generation. The original conversation/draft is preserved. Save replies writes separate encrypted chats; comparison usage is counted in this run's provider totals, separately from the active chat. Provider billing/limits still apply to both requests.
+

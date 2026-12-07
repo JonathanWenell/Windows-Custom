@@ -372,8 +372,11 @@ fn inline(ui: &mut egui::Ui, spans: &[Span], size: f32, heading: bool) {
             links.push((start, characters, link));
         }
     }
+    let active = crate::ai_find::mark(ui, &mut job);
     let galley = ui.fonts(|f| f.layout_job(job));
     let response = selectable(ui, egui::Label::new(galley.clone()).wrap());
+    crate::ai_find::target(ui, &galley, response.rect, active);
+    crate::ai_tools::action_menu(ui, &response);
     if let Some(pointer) = response.hover_pos() {
         let cursor = galley.cursor_from_pos(pointer - response.rect.min).index;
         if let Some((_, _, link)) = links
@@ -521,10 +524,14 @@ fn show_content(ui: &mut egui::Ui, source: &str, allow_local_images: bool) {
                                     section.format.font_id.size = body - 1.;
                                     section.format.line_height = Some(body * 1.5);
                                 }
+                                let active = crate::ai_find::mark(ui, &mut job);
+                                let galley = ui.fonts(|f| f.layout_job(job));
                                 let response = selectable(
                                     ui,
-                                    egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend),
+                                    egui::Label::new(galley.clone())
+                                        .wrap_mode(egui::TextWrapMode::Extend),
                                 );
+                                crate::ai_find::target(ui, &galley, response.rect, active);
                                 response.context_menu(|ui| {
                                     if ui.button("Copy code").clicked() {
                                         if !ui.ctx().data(|d| {

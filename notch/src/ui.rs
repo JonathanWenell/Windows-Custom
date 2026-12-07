@@ -43,6 +43,9 @@ enum Tab {
     Search,
     Settings,
     Ai,
+    Notes,
+    Calendar,
+    Transfers,
     All,
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -117,6 +120,8 @@ enum Icon {
     Chat,
     Mic,
     Lock,
+    Calendar,
+    Transfer,
 }
 
 pub struct Notch {
@@ -172,6 +177,9 @@ pub struct Notch {
     installed_copy: bool,
     updates: crate::releases::Updates,
     ai: crate::ai::Panel,
+    notes: crate::notes::Notes,
+    calendar: crate::calendar::Calendar,
+    transfers: crate::transfers::Transfers,
     pending_drag: Option<Entry>,
     drag_icon: Vec<u8>,
     motion: PanelMotion,
@@ -239,6 +247,9 @@ impl Notch {
             }
         }
         let data_root = root.clone();
+        let notes_root=preview.as_ref().map(|p|p.join("notes-fixture")).unwrap_or_else(||data_root.clone());
+        let calendar_root=preview.as_ref().map(|p|p.join("calendar-fixture")).unwrap_or_else(||data_root.clone());
+        let transfers_root=preview.as_ref().map(|p|p.join("transfers-fixture")).unwrap_or_else(||data_root.clone());
         let installed_copy =
             preview.is_none() && crate::storage::mode() == crate::storage::Mode::Installed;
         let icon = image::RgbaImage::from_fn(32, 32, |x, y| {
@@ -350,6 +361,9 @@ impl Notch {
             installed_copy,
             updates: crate::releases::Updates::default(),
             ai: crate::ai::Panel::new(data_root.clone()),
+            notes: crate::notes::Notes::new(notes_root,cc.egui_ctx.clone()),
+            calendar: crate::calendar::Calendar::new(calendar_root,cc.egui_ctx.clone()),
+            transfers: crate::transfers::Transfers::new(transfers_root,cc.egui_ctx.clone()),
             pending_drag: None,
             drag_icon: icon_bytes.into_inner(),
             motion: PanelMotion::new(),
@@ -1226,6 +1240,46 @@ Visit https://example.com for more.
                 app.ai.overview_notch = true;
             }
         }
+        if app.preview.is_some() {
+            let view=app.preview_view.as_deref().unwrap_or("");
+            if view.contains("ai-chat") && view.contains("find-tool") {
+                app.ai.tools.find.open=true;
+                app.ai.tools.find.query="TODO".into();
+            }
+            if view.contains("ai-chat") && view.contains("edit-tool") {
+                app.ai.tools.edit=Some(crate::ai_tools::Edit{provider:app.settings.ai.provider,index:0,text:"Please revise this plan into three clear steps.".into()});
+            }
+            if view.contains("ai-chat") && view.contains("compare-tool") {
+                let context=vec![crate::ai::Message{role:"user",content:"Help me plan 90 minutes of focused writing.".into()}];
+                app.ai.tools.compare.prepare(&app.settings.ai,context,&app.ai.conversations);
+                if !view.contains("configure") {
+                    let c=&mut app.ai.tools.compare;c.configure=false;
+                    for i in 0..2 {
+                        c.replies[i].prefs.set_model(format!("Model {}",if i==0{"A"}else{"B"}));
+                        c.replies[i].finished=true;
+                    }
+                    c.replies[0].text="Start with **one clear outcome**.\n\n1. Outline the draft for 10 minutes.\n2. Write for 60 minutes.\n3. Review for 20 minutes.\n\nKeep a short list of facts to check afterwards.".into();
+                    c.replies[1].text="Use three focused stages:\n\n- **Prepare:** pick the reader and the main point.\n- **Write:** follow the outline without polishing.\n- **Review:** cut repetition and check the next step.\n\nLeave a `TODO` when a detail needs research.".into();
+                }
+            }
+        }
+        if app.preview.is_some() && app.preview_view.as_deref().is_some_and(|v|v.starts_with("calendar")) {
+            app.tab=Tab::Calendar;app.calendar.busy=false;let now=chrono::Utc::now().timestamp();
+            app.calendar.view.sources=vec![crate::calendar::Source{id:1,name:"Work".into(),subscription:false,updated:now,connected:true,error:String::new()}];
+            app.calendar.view.events=vec![crate::calendar_parse::Event{uid:"meeting".into(),title:"Design review".into(),location:"Studio".into(),start:now+780,end:now+2580,all_day:false,join:Some("https://meet.google.com/example-room".into()),source:1},crate::calendar_parse::Event{uid:"planning".into(),title:"Plan the next release".into(),location:String::new(),start:now+7200,end:now+9000,all_day:false,join:None,source:1}];
+            if app.preview_view.as_deref().is_some_and(|v|v.contains("subscribe")){app.calendar.adding=true;}
+        }
+        if app.preview.is_some() && app.preview_view.as_deref().is_some_and(|v|v.starts_with("transfers")||v=="compact-transfer") {
+            app.tab=Tab::Transfers;
+            app.transfers.records=vec![crate::transfers::Record{id:1,name:"Session recordings.zip".into(),kind:"Download".into(),state:crate::transfers::State::Running,done:28*1024*1024,total:Some(80*1024*1024),path:None,error:String::new(),at:0},crate::transfers::Record{id:2,name:"Project notes.pdf".into(),kind:"Copy".into(),state:crate::transfers::State::Complete,done:2350000,total:Some(2350000),path:Some(PathBuf::from("C:/Demo/Project notes.pdf")),error:String::new(),at:0}];
+            if app.preview_view.as_deref()==Some("transfers-add"){app.transfers.adding=true;app.transfers.folder=Some(PathBuf::from("C:/Demo/Downloads"));}
+            if app.preview_view.as_deref()==Some("compact-transfer"){app.island.collapse();app.motion=PanelMotion::new();}
+        }
+        if app.preview.is_some() && app.preview_view.as_deref().is_some_and(|v|v.starts_with("notes")) {
+            app.tab=Tab::Notes;
+            app.notes.book.notes=vec![crate::notes::Note{id:1,title:"A quieter workspace".into(),text:"One task at a time.\n\nKeep the next step small enough to start now.".into(),pinned:true,updated:1,items:vec![crate::notes::Item{text:"Finish the draft".into(),done:false},crate::notes::Item{text:"Clear the desk".into(),done:true}],deleted:false},crate::notes::Note{id:2,title:"Ideas for later".into(),text:"Leave useful thoughts here without losing your focus.".into(),pinned:false,updated:0,items:vec![],deleted:false}];
+            app.notes.selected=Some(1);
+        }
         if app.preview.is_some()
             && matches!(
                 app.preview_view.as_deref(),
@@ -1636,6 +1690,9 @@ Visit https://example.com for more.
             (Tab::Timer, Icon::Clock, "Focus timer", "timer"),
             (Tab::Search, Icon::Search, "Search", "search"),
             (Tab::Ai, Icon::Chat, "AI chat & usage", "ai"),
+            (Tab::Notes, Icon::File, "Quick Notes", "notes"),
+            (Tab::Calendar, Icon::Calendar, "Calendar", "calendar"),
+            (Tab::Transfers, Icon::Transfer, "Transfers", "transfers"),
         ]
         .into_iter()
         .filter(|(_, _, _, key)| !self.settings.hidden_tabs.iter().any(|tab| tab == key))
@@ -1868,11 +1925,6 @@ Visit https://example.com for more.
     fn all_tools_ui(&mut self, ui: &mut egui::Ui) {
         ui.add_space(10.0);
         ui.label(RichText::new("All tools").font(heading(19.0)));
-        ui.label(
-            RichText::new("Everything in your notch. Quick access stays at the top.")
-                .size(12.0)
-                .color(MUTED),
-        );
         ui.add_space(14.0);
         let tools = [
             (Tab::Media, Icon::Home, "Home", "Music and your widgets"),
@@ -1902,6 +1954,9 @@ Visit https://example.com for more.
             ),
             (Tab::Search, Icon::Search, "Search", "Apps and local files"),
             (Tab::Ai, Icon::Chat, "AI", "Chat, connections and usage"),
+            (Tab::Notes, Icon::File, "Quick Notes", "Notes, checklists and pins"),
+            (Tab::Calendar, Icon::Calendar, "Calendar", "Upcoming meetings and events"),
+            (Tab::Transfers, Icon::Transfer, "Transfers", "Downloads and file copies"),
             (
                 Tab::Settings,
                 Icon::Settings,
@@ -1972,12 +2027,14 @@ Visit https://example.com for more.
     }
 
     fn compact_content(&self) -> (String, bool, Option<String>) {
-        let activity = self.active_timer().end.is_some() || !self.media.title.is_empty();
+        let activity = self.active_timer().end.is_some() || self.transfers.glance().is_some() || !self.media.title.is_empty();
         let main_is_clock = (!activity || !self.settings.compact_title)
             && self.settings.clock_compact
             && !self.settings.clock_date;
         let label = if self.active_timer().end.is_some() {
             format!("{} · Timer", countdown(self.active_timer().left))
+        } else if let Some(transfer)=self.transfers.glance() {
+            if transfer.state==crate::transfers::State::Complete{format!("Done · {}",transfer.name)}else{transfer.fraction().map(|n|format!("{:.0}% · {}",n*100.,transfer.name)).unwrap_or_else(||transfer.name.clone())}
         } else if !self.media.title.is_empty() && self.settings.compact_title {
             self.media.title.clone()
         } else if main_is_clock {
@@ -2288,7 +2345,8 @@ Visit https://example.com for more.
             HomeWidget::Quick => self.quick_widget(ui),
             HomeWidget::Clipboard => self.clipboard_widget(ui, height),
             HomeWidget::Timer => self.timer_widget(ui, height),
-            _ => self.glance_widget(ui, widget, height),
+            HomeWidget::Clock | HomeWidget::Capture => self.glance_widget(ui, widget, height),
+            _ => {let(r,_)=ui.allocate_exact_size(vec2(ui.available_width(),height),Sense::hover());ui.painter().rect_filled(r,8,SURFACE);self.spatial_extra(ui,r,widget);},
         }
     }
     fn clipboard_widget(&mut self, ui: &mut egui::Ui, height: f32) {
@@ -2811,6 +2869,9 @@ Visit https://example.com for more.
                     ("timer", "Timer"),
                     ("search", "Search"),
                     ("ai", "AI"),
+                    ("notes", "Quick Notes"),
+                    ("calendar", "Calendar"),
+                    ("transfers", "Transfers"),
                 ] {
                     let mut visible = !self.settings.hidden_tabs.iter().any(|t| t == key);
                     if ui.checkbox(&mut visible, label).changed() {
@@ -4368,6 +4429,7 @@ Visit https://example.com for more.
                 self.updates.data_busy = true;
                 self.updates.data_message.clear();
                 self.send(Command::Settings(self.settings.clone()));
+                self.notes.flush();
                 self.send(Command::Backup);
             }
             if small_button(ui, "Import data…", !self.updates.data_busy) && live {
@@ -5789,12 +5851,16 @@ impl eframe::App for Notch {
         ctx.request_repaint();
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.transfers.shutdown();
+        self.notes.flush();
         self.workers.flush_settings(self.settings.clone());
     }
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 0.0]
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.notes.tick(ctx);
+        if self.preview.is_none(){self.calendar.tick();self.transfers.tick();}
         if let Some(ppp) = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("preview-dpi"))) {
             let zoom = ppp
                 / ctx
@@ -6049,7 +6115,7 @@ impl eframe::App for Notch {
         let busy = resizing
             || egui::Popup::is_any_open(ctx)
             || self.waveform.loading
-            || ai_interaction_busy(ctx, self.tab == Tab::Ai, self.ai.busy())
+            || ai_interaction_busy(ctx, matches!(self.tab,Tab::Ai|Tab::Notes|Tab::Calendar|Tab::Transfers), self.tab==Tab::Ai&&self.ai.busy())
             || self.sleep.pending()
             || self.sleep_feedback.is_some()
             || self.startup_pending
@@ -6268,7 +6334,7 @@ impl eframe::App for Notch {
                         self.tab_opacity.snap(1.0);
                         ui.scope(|ui| {
                             ui.multiply_opacity(self.tab_opacity.value.clamp(0.0, 1.0));
-                            if self.tab == Tab::Ai {
+                            if matches!(self.tab,Tab::Ai|Tab::Notes|Tab::Calendar|Tab::Transfers) {
                                 // The AI workspace owns its transcript scrolling. Giving it
                                 // a finite pane prevents nested scroll areas shrinking the chat.
                                 let height = (expanded_height
@@ -6284,6 +6350,9 @@ impl eframe::App for Notch {
                                     egui::UiBuilder::new().id_salt("ai-pane").max_rect(rect),
                                 );
                                 pane.set_clip_rect(rect.intersect(ui.clip_rect()));
+                                if self.tab==Tab::Calendar {crate::calendar_view::show(&mut pane,&mut self.calendar,self.preview.is_some(),self.settings.clock_24h);ui.advance_cursor_after_rect(rect);return;}
+                                if self.tab==Tab::Transfers {if let Some(path)=crate::transfers_view::show(&mut pane,&mut self.transfers,self.preview.is_some()){let _=self.workers.tx.send(Command::AddFiles(vec![path]));}ui.advance_cursor_after_rect(rect);return;}
+                                if self.tab==Tab::Notes {self.notes.show(&mut pane,self.preview.is_some());ui.advance_cursor_after_rect(rect);return;}
                                 let before =
                                     serde_json::to_string(&self.settings.ai).unwrap_or_default();
                                 crate::ai_view::show(
@@ -6324,7 +6393,7 @@ impl eframe::App for Notch {
                                     Tab::Settings => self.settings_ui(ui),
                                     Tab::Search => self.search_ui(ui),
                                     Tab::Timer => self.timer_ui(ui),
-                                    Tab::Ai => {}
+                                    Tab::Ai | Tab::Notes | Tab::Calendar | Tab::Transfers => {}
                                     Tab::All => self.all_tools_ui(ui),
                                 });
                             if self.tab == Tab::Media && home_media {
@@ -6412,6 +6481,13 @@ impl eframe::App for Notch {
                                 Icon::Clock,
                                 GREEN,
                             );
+                        } else if let Some(transfer)=self.transfers.glance() {
+                            ui.painter().circle_stroke(icon_center,9.,Stroke::new(1.4_f32,Color32::from_gray(50)));
+                            let progress=transfer.fraction().unwrap_or_else(||(ui.input(|i|i.time) as f32*0.25).fract());
+                            let points:Vec<_>=(0..=32).map(|i|{let a=-std::f32::consts::FRAC_PI_2+progress*std::f32::consts::TAU*i as f32/32.;icon_center+vec2(a.cos(),a.sin())*9.}).collect();
+                            ui.painter().add(egui::Shape::line(points,Stroke::new(1.4_f32,GREEN)));
+                            draw_icon(ui.painter(),Rect::from_center_size(icon_center,vec2(11.,11.)),if transfer.state==crate::transfers::State::Complete{Icon::Check}else{Icon::Transfer},GREEN);
+                            ui.ctx().request_repaint_after(Duration::from_millis(if transfer.total.is_some(){100}else{32}));
                         } else if let Some(artwork) = self
                             .artwork
                             .as_ref()
@@ -6452,6 +6528,7 @@ impl eframe::App for Notch {
                             && !compact_controls_area(r, &self.settings, self.awake_on)
                                 .contains(response.interact_pointer_pos().unwrap_or(Pos2::ZERO))
                         {
+                            if self.active_timer().end.is_none()&&self.transfers.glance().is_some(){self.tab=Tab::Transfers;}
                             self.island.open(now);
                         }
                         response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -6705,7 +6782,10 @@ fn panel_height(tab: Tab) -> f32 {
         Tab::Search => 326.0,
         Tab::Timer => 464.0,
         Tab::Ai => 640.0,
-        Tab::All => 500.0,
+        Tab::Notes => 580.0,
+        Tab::Calendar => 640.0,
+        Tab::Transfers => 510.0,
+        Tab::All => 620.0,
     }
 }
 fn motion_time(ui: &egui::Ui, time: f32) -> f32 {
@@ -7379,6 +7459,15 @@ fn draw_icon(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             p.circle_stroke(rect.center(), rect.width() * 0.42, stroke);
             line((12., 5.), (12., 12.));
             line((12., 12.), (17., 14.));
+        }
+        Icon::Calendar => {
+            p.rect_stroke(Rect::from_min_max(point(3.,5.),point(22.,22.)),3,stroke,StrokeKind::Inside);
+            line((3.,10.),(22.,10.));line((8.,2.),(8.,7.));line((17.,2.),(17.,7.));
+            for x in [8.,13.,18.] {p.circle_filled(point(x,15.),rect.width()/24.,color);}
+        }
+        Icon::Transfer => {
+            line((12.,3.),(12.,16.));line((7.,11.),(12.,16.));line((12.,16.),(17.,11.));
+            line((4.,17.),(4.,22.));line((4.,22.),(20.,22.));line((20.,22.),(20.,17.));
         }
         Icon::Search => {
             p.circle_stroke(point(10., 10.), rect.width() * 0.3, stroke);

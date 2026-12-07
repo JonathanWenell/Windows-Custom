@@ -1,6 +1,35 @@
 impl Notch {
     fn spatial_extra(&mut self, ui: &mut egui::Ui, r: Rect, widget: HomeWidget) {
         match widget {
+            HomeWidget::Transfers => {
+                let record=self.transfers.glance().or_else(||self.transfers.records.first());
+                let title=record.map(|r|r.name.as_str()).unwrap_or("Transfers");
+                paint_single_line(ui,Rect::from_min_size(r.min+vec2(12.,10.),vec2((r.width()-24.).max(1.),24.)),title,heading(13.),WHITE);
+                if r.height()>65. {let detail=record.map(|r|r.detail()).unwrap_or_else(||"Downloads and file copies".into());paint_single_line(ui,Rect::from_min_size(r.min+vec2(12.,36.),vec2((r.width()-24.).max(1.),24.)),&detail,body_font(12.),MUTED);}
+                if let Some(record)=record.filter(|r|r.active()) {let bar=Rect::from_min_size(r.left_bottom()+vec2(12.,-12.),vec2((r.width()-24.).max(1.),2.));ui.painter().rect_filled(bar,1,Color32::from_gray(45));if let Some(f)=record.fraction(){ui.painter().rect_filled(Rect::from_min_size(bar.min,vec2(bar.width()*f,2.)),1,GREEN);}}
+                if ui.interact(r,ui.id().with("open-transfers"),Sense::click()).on_hover_text("Open transfers").clicked(){self.show(Tab::Transfers,ui.ctx());}
+            }
+            HomeWidget::Calendar => {
+                let now=chrono::Utc::now().timestamp();let event=self.calendar.next_meeting(now).cloned();
+                let title=event.as_ref().map(|e|e.title.as_str()).unwrap_or("Calendar");
+                let join_inline=r.height()<65.&&event.as_ref().is_some_and(|e|e.join.is_some());
+                let title_rect=Rect::from_min_size(r.min+vec2(12.,8.),vec2((r.width()-if join_inline{100.}else{24.}).max(1.),24.));
+                paint_single_line(ui,title_rect,title,heading(13.),WHITE);
+                let detail=event.as_ref().map(|e|crate::calendar::countdown(e,now)).unwrap_or_else(||if self.calendar.view.sources.is_empty(){"Add a calendar".into()}else{"No upcoming meetings".into()});
+                if r.height()>65. {paint_single_line(ui,Rect::from_min_size(r.min+vec2(12.,36.),vec2((r.width()-24.).max(1.),24.)),&detail,body_font(12.),MUTED);}
+                if ui.interact(title_rect,ui.id().with("open-calendar"),Sense::click()).clicked(){self.show(Tab::Calendar,ui.ctx());}
+                if let Some(event)=event {ui.ctx().request_repaint_after(Duration::from_secs(1));if let Some(link)=event.join {
+                    let mut controls=crate::ai_chat_ui::child(ui,Rect::from_min_size(r.right_bottom()-vec2(76.,36.),vec2(66.,28.)),"home-join");
+                    if controls.button("Join").clicked()&&self.preview.is_none(){ui.ctx().open_url(egui::OpenUrl::new_tab(link));}
+                }}
+            }
+            HomeWidget::Notes => {
+                let note=self.notes.glance();
+                let title=note.map(|n|if n.title.is_empty(){"Untitled note"}else{n.title.as_str()}).unwrap_or("Quick Notes");
+                paint_single_line(ui,Rect::from_min_size(r.min+vec2(12.,10.),vec2(r.width()-24.,24.)),title,heading(13.),WHITE);
+                if r.height()>75. {let text=note.map(|n|n.text.lines().find(|l|!l.trim().is_empty()).unwrap_or("Checklist")).unwrap_or("A space for your next thought");paint_single_line(ui,Rect::from_min_size(r.min+vec2(12.,36.),vec2(r.width()-24.,24.)),text,body_font(12.),MUTED);}
+                if ui.interact(r,ui.id().with("open-notes"),Sense::click()).on_hover_text("Open Quick Notes").clicked(){self.show(Tab::Notes,ui.ctx());}
+            }
             HomeWidget::Ai => {
                 let provider = self.settings.ai.provider;
                 let index = provider.index();

@@ -88,6 +88,11 @@ pub fn reader(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, pre
             ui.add(egui::Label::new(RichText::new(&chat.title).size(14.).strong()).truncate());
         });
         ui.add_space(8.);
+        let rect = ui.available_rect_before_wrap();
+        let height = crate::ai_tools::find_bar(ui, panel, prefs, rect);
+        if height > 0. {
+            ui.add_space(height);
+        }
     }
     let rect = ui.available_rect_before_wrap();
     let reading = egui::Rect::from_min_max(

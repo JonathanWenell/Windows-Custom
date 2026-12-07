@@ -18,6 +18,8 @@ Settings > About can create a consistent backup on the storage worker, open the 
 
 Backups keep history.enc encrypted with Windows DPAPI. They open only under the same Windows user/profile with working DPAPI keys. Settings and saved PNG images are ordinary local files, as they are in normal storage. File-shelf entries remain references; original files are never copied. Reparse points inside the data being copied are rejected. Incomplete staging folders are not presented as completed backups.
 
+Notes/notes.enc, Calendar/calendars.enc and Transfers/history.enc are also encrypted and included in backup/import validation. Calendar subscriptions cache their last fetched events; their private source links live separately under Connections and are excluded from backups. Download links are held only for queued/running jobs, never stored in transfer history. Transfer destination files are not included in Notch data backups. Notes flush the latest revision before backup/exit. Transfer jobs cancel on normal exit; interrupted jobs are marked as such after restart, rather than silently resumed. An abrupt process/OS termination can leave an identifiable .notch-*.part file in the chosen destination folder.
+
 To recover, choose Import data in About and select a completed backup. Quit any other Notch copy first. Running timers and Keep awake state are intentionally not restored.
 
 ## Update checks in 0.28

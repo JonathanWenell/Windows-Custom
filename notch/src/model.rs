@@ -14,9 +14,12 @@ pub enum HomeWidget {
     Files,
     Search,
     Battery,
+    Notes,
+    Calendar,
+    Transfers,
 }
 impl HomeWidget {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 13] = [
         Self::Media,
         Self::Clock,
         Self::Capture,
@@ -27,6 +30,9 @@ impl HomeWidget {
         Self::Files,
         Self::Search,
         Self::Battery,
+        Self::Notes,
+        Self::Calendar,
+        Self::Transfers,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -40,6 +46,9 @@ impl HomeWidget {
             Self::Files => "File shelf",
             Self::Search => "Search",
             Self::Battery => "Battery",
+            Self::Notes => "Quick Notes",
+            Self::Calendar => "Calendar",
+            Self::Transfers => "Transfers",
         }
     }
     pub fn glance(self) -> bool {
@@ -160,6 +169,9 @@ impl Default for Settings {
                 HomeWidget::Files,
                 HomeWidget::Search,
                 HomeWidget::Battery,
+                HomeWidget::Notes,
+                HomeWidget::Calendar,
+                HomeWidget::Transfers,
             ],
             home_layout: HomeLayout::Grid,
             home_wide: HomeWidget::ALL.to_vec(),
@@ -239,6 +251,11 @@ impl Settings {
                 true
             }
         });
+        if !self.home_order.contains(&HomeWidget::Transfers) {self.home_hidden.push(HomeWidget::Transfers);}
+        if !self.home_order.contains(&HomeWidget::Calendar) {self.home_hidden.push(HomeWidget::Calendar);}
+        if !self.home_order.contains(&HomeWidget::Notes) {
+            self.home_hidden.push(HomeWidget::Notes);
+        }
         for widget in HomeWidget::ALL {
             if !self.home_order.contains(&widget) {
                 self.home_order.push(widget);
@@ -247,7 +264,18 @@ impl Settings {
         self.home_hidden.sort_by_key(|widget| *widget as u8);
         self.home_hidden.dedup();
         self.hidden_tabs.retain(|tab| {
-            ["clipboard", "images", "files", "timer", "search", "ai"].contains(&tab.as_str())
+            [
+                "clipboard",
+                "images",
+                "files",
+                "timer",
+                "search",
+                "ai",
+                "notes",
+                "calendar",
+                "transfers",
+            ]
+            .contains(&tab.as_str())
         });
         self.hidden_tabs.sort();
         self.hidden_tabs.dedup();

@@ -5,6 +5,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
     let bounds = ui.available_rect_before_wrap();
     ui.ctx().data_mut(|d| {
         d.insert_temp(egui::Id::new("ai-render-preview"), preview);
+        d.insert_temp(egui::Id::new("ai-message-editable"), false);
         d.insert_temp(egui::Id::new("ai-text-size"), prefs.chat_text_size as f32);
         d.insert_temp(egui::Id::new("ai-syntax-pending"), false);
         d.insert_temp(egui::Id::new("ai-attachment-pending"), false);
@@ -83,14 +84,23 @@ fn navigation(ui: &mut egui::Ui, panel: &mut Panel, widths: &[f32; 4]) {
                 .selected(selected)
                 .frame(selected),
         );
-        if ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("ai-render-preview"))).unwrap_or(false) {
+        if ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(egui::Id::new("ai-render-preview")))
+            .unwrap_or(false)
+        {
             let visuals = ui.style().interact_selectable(&response, selected);
-            let inside = ui.clip_rect().contains_rect(response.rect.expand(visuals.expansion));
+            let inside = ui
+                .clip_rect()
+                .contains_rect(response.rect.expand(visuals.expansion));
             ui.ctx().data_mut(|d| {
                 d.insert_temp(egui::Id::new(("ai-nav-target", label)), response.rect);
                 if response.hovered() || response.is_pointer_button_down_on() {
                     d.insert_temp(egui::Id::new("ai-nav-hover-inside"), inside);
-                    d.insert_temp(egui::Id::new("ai-nav-pressed"), response.is_pointer_button_down_on());
+                    d.insert_temp(
+                        egui::Id::new("ai-nav-pressed"),
+                        response.is_pointer_button_down_on(),
+                    );
                 }
             });
         }
@@ -109,6 +119,12 @@ fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: 
 fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
     use crate::ai_chat_ui::{self as chat_ui, Icon};
     let index = prefs.provider.index();
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new("ai-message-editable"),
+            !panel.busy() && !panel.archive_busy(),
+        )
+    });
     let rect = ui.available_rect_before_wrap();
     let session = &panel.conversations[index];
     let error = if !session.error.is_empty() {
@@ -117,9 +133,23 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
         panel.archive_error.clone()
     };
     let column = chat_ui::column(rect);
-    let composer_height = chat_ui::composer_height(ui, &session.draft, column.width())
-        .min((rect.height() * 0.34).max(60.))
-        .min(rect.height());
+    let edit = panel
+        .tools
+        .edit
+        .as_ref()
+        .filter(|e| e.provider == prefs.provider);
+    let editing = edit.is_some();
+    let composer_height = (chat_ui::composer_height(
+        ui,
+        edit.map_or(session.draft.as_str(), |e| e.text.as_str()),
+        column.width(),
+    ) + if editing { 26. } else { 0. })
+    .min((rect.height() * 0.34).max(if editing {
+        chat_ui::text_size(ui.ctx()) * 1.5 + 70.
+    } else {
+        60.
+    }))
+    .min(rect.height());
     let transcript = chat_ui::reading_rect(rect, composer_height, !error.is_empty());
     let viewport = chat_ui::transcript(
         ui,
@@ -188,9 +218,20 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
         egui::StrokeKind::Inside,
     );
     let text = egui::Rect::from_min_max(
-        composer.min + vec2(14., 10.),
+        composer.min + vec2(14., 10. + if editing { 26. } else { 0. }),
         egui::pos2(composer.right() - 14., composer.bottom() - 34.),
     );
+    if editing {
+        let mut banner = chat_ui::child(
+            ui,
+            egui::Rect::from_min_size(
+                composer.min + vec2(12., 4.),
+                vec2(composer.width() - 24., 24.),
+            ),
+            "edit-banner",
+        );
+        banner.horizontal(|ui|{ui.label(RichText::new("Editing · keeps the original").size(12.).color(MUTED)).on_hover_text("Resending branches from this message. The previous conversation and draft are saved first.");if ui.small_button("Cancel").clicked(){panel.tools.edit=None;}});
+    }
     let mut input = chat_ui::child(ui, text, "chat-composer-input");
     let archive_busy = panel.archive_busy();
     let response = egui::ScrollArea::vertical()
@@ -200,10 +241,21 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
         .auto_shrink([false, false])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(&mut input, |ui| {
+            let draft = if editing
+                && panel
+                    .tools
+                    .edit
+                    .as_ref()
+                    .is_some_and(|e| e.provider == prefs.provider)
+            {
+                &mut panel.tools.edit.as_mut().unwrap().text
+            } else {
+                &mut panel.conversations[index].draft
+            };
             ui.add_enabled(
                 !archive_busy,
-                egui::TextEdit::multiline(&mut panel.conversations[index].draft)
-                    .id_salt(("chat-draft", index))
+                egui::TextEdit::multiline(draft)
+                    .id_salt(("chat-draft", index, editing))
                     .desired_width(text.width())
                     .desired_rows(1)
                     .char_limit(64 * 1024)
@@ -243,7 +295,17 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
         vec2(28., 28.),
     );
     let mut action = chat_ui::child(ui, button, "chat-composer-action");
-    let ready = !panel.conversations[index].draft.trim().is_empty() && !archive_busy;
+    let ready = !panel
+        .tools
+        .edit
+        .as_ref()
+        .filter(|e| e.provider == prefs.provider)
+        .map_or(panel.conversations[index].draft.as_str(), |e| {
+            e.text.as_str()
+        })
+        .trim()
+        .is_empty()
+        && !archive_busy;
     let response = chat_ui::icon_button(
         &mut action,
         if busy { Icon::Stop } else { Icon::Send },
@@ -251,6 +313,8 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
         false,
         if busy {
             "Stop response"
+        } else if editing {
+            "Save original and resend · Enter"
         } else {
             "Send · Enter\nNew line · Shift+Enter"
         },
@@ -259,7 +323,23 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
         panel.cancel();
     }
     if !busy && (response.clicked() || enter) && ready && !preview {
-        panel.send_chat(prefs, ui.ctx().clone());
+        if let Some(edit) = panel
+            .tools
+            .edit
+            .as_ref()
+            .filter(|e| e.provider == prefs.provider)
+        {
+            panel.branch_reply(prefs, edit.index, Some(edit.text.clone()), ui.ctx().clone());
+        } else {
+            panel.send_chat(prefs, ui.ctx().clone());
+        }
+    }
+    if let Some(action) = ui.ctx().data_mut(|d| {
+        let a = d.get_temp::<crate::ai_tools::Action>(egui::Id::new("ai-message-action"));
+        d.remove::<crate::ai_tools::Action>(egui::Id::new("ai-message-action"));
+        a
+    }) {
+        crate::ai_tools::dispatch(panel, prefs, action, ui.ctx(), preview);
     }
 }
 fn usage(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {

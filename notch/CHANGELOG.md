@@ -1,3 +1,13 @@
+0.40.0 · Conversations and everyday tools
+
+- Added in-chat find with highlighted matches, Unicode-safe ranges and next/previous navigation. Search covers rendered text, code and tables, including opened PC/saved chats.
+- Added edit/resend and reply retry. The original conversation and unsent draft are saved as an encrypted earlier version before branching. Save failures preserve the conversation and do not send a request.
+- Added explicit two-model comparison with independent model/effort choices, streaming results, per-model errors/cancellation and separate encrypted saves. Comparison usage stays separate from the current chat.
+- Added Quick Notes: encrypted autosave, checklists, pins, recently deleted recovery, optional Home block and backup/import support.
+- Added Calendar: ICS file imports, private HTTPS/webcal subscriptions, recurring meetings, timezone/DST handling, exclusions and moved/cancelled occurrences. The agenda and optional Home block show a countdown and supported HTTPS meeting join links. Last good subscription events remain available after refresh failures.
+- Added Transfers for downloads and file copies started in Notch: serial queue, actual byte progress, compact island indicator, completion actions, cancellation and optional Home block. File conflicts get numbered names; moves remove the source only after a complete copy. Downloaded-file zone metadata is written/preserved on Windows filesystems that support it.
+- New Home blocks are opt-in. Navigation preferences include the new pages; All Tools keeps them reachable at narrow sizes. Notes, calendar cache and transfer history are encrypted and included in data backup/import. Private subscription links and live download URLs are excluded from backups/history respectively.
+
 0.39.1 · Intact button outlines
 
 - Fixed cut-off rounded button outlines on hover and press. State feedback now stays within each button’s allocated bounds, including fixed AI navigation/toolbars; button sizes, spacing and click targets are unchanged.

@@ -20,7 +20,7 @@ pub fn slots(layout: HomeLayout, width: f32) -> Vec<Rect> {
             rect(0., 234., half, 104.),
             rect(half + gap, 234., half, 104.),
         ];
-        for i in 0..4 {
+        for i in 0..HomeWidget::ALL.len().saturating_sub(6) {
             result.push(rect(
                 (i % 2) as f32 * (half + gap),
                 346.0 + (i / 2) as f32 * 112.0,
@@ -36,7 +36,7 @@ pub fn slots(layout: HomeLayout, width: f32) -> Vec<Rect> {
             rect(half + gap, 172., half, 84.),
             rect(0., 264., width, 54.),
         ];
-        for i in 0..6 {
+        for i in 0..HomeWidget::ALL.len().saturating_sub(4) {
             result.push(rect(
                 (i % 2) as f32 * (half + gap),
                 326. + (i / 2) as f32 * 112.,
@@ -528,6 +528,6 @@ mod tests {
         s.home_layout = HomeLayout::Wide;
         assert_eq!(height(&s, 912.), 226.);
         s.home_hidden.clear();
-        assert_eq!(height(&s, 912.), 562.);
+        assert_eq!(height(&s, 912.), 786.);
     }
 }

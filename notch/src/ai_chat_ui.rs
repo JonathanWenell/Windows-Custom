@@ -227,14 +227,22 @@ pub fn transcript<'a>(
     let offset_id = id.with("selection-scroll-offset");
     let messages: Vec<_> = messages
         .into_iter()
-        .map(|(role, text)| (role, crate::ai_content::readable(role, text)))
-        .filter(|(_, text)| !text.trim().is_empty())
+        .enumerate()
+        .map(|(index, (role, text))| (index, role, crate::ai_content::readable(role, text)))
+        .filter(|(_, _, text)| !text.trim().is_empty())
         .collect();
     let jump = ui.ctx().data_mut(|d| {
         let id = egui::Id::new("ai-jump-latest");
         let jump = d.get_temp::<bool>(id).unwrap_or(false);
         d.insert_temp(id, false);
         jump
+    });
+    let finding = ui
+        .ctx()
+        .data(|d| d.get_temp::<String>(egui::Id::new("ai-find-query")))
+        .is_some_and(|q| !q.is_empty());
+    ui.ctx().data_mut(|d| {
+        d.remove::<Rect>(egui::Id::new("ai-find-target"));
     });
     let mut pane = child(ui, rect, "transcript-pane");
     let mut scroll = egui::ScrollArea::vertical()
@@ -243,7 +251,7 @@ pub fn transcript<'a>(
         .min_scrolled_height(0.)
         .auto_shrink([false, false])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .stick_to_bottom(stick);
+        .stick_to_bottom(stick && !finding);
     let edge = ui.input(|i| {
         if !i.pointer.primary_down()
             || !i.pointer.is_decidedly_dragging()
@@ -295,13 +303,18 @@ pub fn transcript<'a>(
                 let mut previous = None;
                 let mut index = 0;
                 while index < messages.len() {
-                    let (role, text) = &messages[index];
+                    let (original, role, text) = &messages[index];
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::new("ai-message-index"), *original);
+                        d.insert_temp(egui::Id::new("ai-message-user"), *role == "user");
+                        d.insert_temp(egui::Id::new("ai-find-ordinal"), 0_usize);
+                    });
                     if previous.is_some() {
                         ui.add_space(if *role == "user" { 24. } else { 18. });
                     }
                     if *role == "progress" {
                         let end = (index + 1..messages.len())
-                            .find(|i| messages[*i].0 != "progress")
+                            .find(|i| messages[*i].1 != "progress")
                             .unwrap_or(messages.len());
                         let count = end - index;
                         groups += 1;
@@ -314,8 +327,30 @@ pub fn transcript<'a>(
                             .color(MUTED),
                         )
                         .id_salt(("activity", index))
+                        .open(
+                            if ui
+                                .ctx()
+                                .data(|d| {
+                                    d.get_temp::<Option<crate::ai_find::Hit>>(egui::Id::new(
+                                        "ai-find-hit",
+                                    ))
+                                })
+                                .flatten()
+                                .is_some_and(|h| {
+                                    messages[index..end].iter().any(|m| m.0 == h.message)
+                                })
+                            {
+                                Some(true)
+                            } else {
+                                None
+                            },
+                        )
                         .show(ui, |ui| {
-                            for (_, text) in &messages[index..end] {
+                            for (original, _, text) in &messages[index..end] {
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(egui::Id::new("ai-message-index"), *original);
+                                    d.insert_temp(egui::Id::new("ai-find-ordinal"), 0_usize);
+                                });
                                 ui.horizontal_top(|ui| {
                                     ui.add(
                                         egui::Label::new(RichText::new("•").color(MUTED))
@@ -329,7 +364,9 @@ pub fn transcript<'a>(
                         index = end;
                         previous = Some("progress");
                     } else {
-                        message(ui, *role == "user", text);
+                        ui.push_id(("message", original), |ui| {
+                            message(ui, *role == "user", text)
+                        });
                         previous = Some(*role);
                         index += 1;
                     }
@@ -340,6 +377,27 @@ pub fn transcript<'a>(
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::new("ai-progress-groups"), groups));
     });
+    let find_target = ui.ctx().data_mut(|d| {
+        let jump = d
+            .get_temp::<bool>(egui::Id::new("ai-find-jump"))
+            .unwrap_or(false);
+        d.remove::<bool>(egui::Id::new("ai-find-jump"));
+        if jump {
+            d.get_temp::<Rect>(egui::Id::new("ai-find-target"))
+        } else {
+            None
+        }
+    });
+    if let Some(target) = find_target {
+        let mut state = egui::scroll_area::State::default();
+        state.offset.y = (result.state.offset.y + target.top() - result.inner_rect.top() - 12.)
+            .clamp(
+                0.,
+                (result.content_size.y - result.inner_rect.height()).max(0.),
+            );
+        state.store(ui.ctx(), result.id);
+        ui.ctx().request_repaint();
+    }
     if jump {
         // Reset old momentum and resume following at the measured content end.
         let mut state = egui::scroll_area::State::default();
@@ -403,7 +461,9 @@ pub fn transcript<'a>(
                 .unwrap_or(false)
         }) {
             ui.ctx().copy_text(crate::ai_content::conversation(
-                messages.iter().map(|(role, text)| (*role, text.as_ref())),
+                messages
+                    .iter()
+                    .map(|(_, role, text)| (*role, text.as_ref())),
                 provider,
             ));
         }
