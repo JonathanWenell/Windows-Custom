@@ -248,6 +248,19 @@ impl Drop for Comparison {
     }
 }
 pub fn show(ui: &mut egui::Ui, panel: &mut Panel, preview: bool) {
+    if panel.tools.compare.configure && ui.available_height() < 360. {
+        egui::ScrollArea::vertical()
+            .id_salt("compare-short-config")
+            .max_height(ui.available_height().max(0.))
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                let (r, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 440.), egui::Sense::hover());
+                let mut child = crate::ai_chat_ui::child(ui, r, "compare-short-body");
+                show(&mut child, panel, preview);
+            });
+        return;
+    }
     let can_start = !panel.busy() && !panel.archive_busy();
     let models: Vec<Vec<String>> = panel
         .conversations
@@ -263,9 +276,18 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, preview: bool) {
     let mut save = false;
     let comparison = &mut panel.tools.compare;
     ui.horizontal(|ui| {
-        if ui.button("‹ Back to chat").clicked() {
+        if crate::utility_ui::icon_button(
+            ui,
+            crate::utility_ui::Icon::Back,
+            true,
+            false,
+            "Back to chat",
+        )
+        .clicked()
+        {
             comparison.open = false;
         }
+        ui.label(RichText::new("Compare").size(18.).strong());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if comparison.busy() {
                 if ui.button("Stop both").clicked() {
@@ -293,19 +315,33 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, preview: bool) {
     });
     ui.add_space(6.);
     if comparison.configure {
-        for i in 0..2 {
-            ui.push_id(i, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(if i == 0 { "A" } else { "B" });
-                    let p = &mut comparison.options[i];
-                    egui::ComboBox::from_id_salt("provider")
-                        .selected_text(p.provider.label())
-                        .width(110.)
-                        .show_ui(ui, |ui| {
-                            for provider in Provider::ALL {
-                                ui.selectable_value(&mut p.provider, provider, provider.label());
-                            }
-                        });
+        let picker = |ui: &mut egui::Ui, i: usize, p: &mut Preferences| {
+            egui::Frame::new()
+                .fill(Color32::from_gray(15))
+                .corner_radius(10)
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(if i == 0 { "A" } else { "B" })
+                                .size(13.)
+                                .color(crate::utility_ui::MUTED),
+                        );
+                        egui::ComboBox::from_id_salt("provider")
+                            .selected_text(p.provider.label())
+                            .width((ui.available_width() - 16.).max(60.))
+                            .show_ui(ui, |ui| {
+                                for provider in Provider::ALL {
+                                    ui.selectable_value(
+                                        &mut p.provider,
+                                        provider,
+                                        provider.label(),
+                                    );
+                                }
+                            });
+                    });
+                    ui.add_space(5.);
                     let mut model = p.model().to_owned();
                     egui::ComboBox::from_id_salt("model")
                         .selected_text(if model.is_empty() {
@@ -313,7 +349,8 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, preview: bool) {
                         } else {
                             &model
                         })
-                        .width((ui.available_width() - 20.).clamp(100., 230.))
+                        .width((ui.available_width() - 16.).max(60.))
+                        .wrap_mode(egui::TextWrapMode::Truncate)
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut model, String::new(), "Default model");
                             for m in models[p.provider.index()]
@@ -330,29 +367,26 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, preview: bool) {
                             );
                         });
                     p.set_model(model);
-                });
-                let p = &mut comparison.options[i];
-                let efforts: Vec<String> = if p.provider == Provider::OpenRouter {
-                    ["none", "minimal", "low", "medium", "high", "xhigh"]
-                        .iter()
-                        .map(|s| s.to_string())
-                        .collect()
-                } else {
-                    capabilities[p.provider.index()]
-                        .iter()
-                        .find(|m| {
-                            if p.model().is_empty() {
-                                m.default
-                            } else {
-                                m.id == p.model()
-                            }
-                        })
-                        .map(|m| m.efforts.clone())
-                        .unwrap_or_default()
-                };
-                if !efforts.is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.add_space(20.);
+                    let efforts: Vec<String> = if p.provider == Provider::OpenRouter {
+                        ["none", "minimal", "low", "medium", "high", "xhigh"]
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect()
+                    } else {
+                        capabilities[p.provider.index()]
+                            .iter()
+                            .find(|m| {
+                                if p.model().is_empty() {
+                                    m.default
+                                } else {
+                                    m.id == p.model()
+                                }
+                            })
+                            .map(|m| m.efforts.clone())
+                            .unwrap_or_default()
+                    };
+                    ui.add_space(5.);
+                    if !efforts.is_empty() {
                         let value = match p.provider {
                             Provider::Codex => &mut p.codex_effort,
                             Provider::Claude => &mut p.claude_effort,
@@ -367,17 +401,35 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, preview: bool) {
                             } else {
                                 value.as_str()
                             })
-                            .width(120.)
+                            .width((ui.available_width() - 16.).max(60.))
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(value, String::new(), "Default effort");
                                 for e in efforts {
                                     ui.selectable_value(value, e.clone(), e);
                                 }
                             });
-                    });
+                    } else {
+                        ui.label(
+                            RichText::new("Model default effort")
+                                .size(12.)
+                                .color(crate::utility_ui::MUTED),
+                        );
+                    }
+                });
+        };
+        if ui.available_width() >= 660. {
+            ui.columns(2, |columns| {
+                for i in 0..2 {
+                    columns[i].push_id(i, |ui| picker(ui, i, &mut comparison.options[i]));
                 }
             });
+        } else {
+            for i in 0..2 {
+                ui.push_id(i, |ui| picker(ui, i, &mut comparison.options[i]));
+                ui.add_space(8.);
+            }
         }
+        ui.add_space(10.);
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(can_start, egui::Button::new("Compare · 2 requests"))
@@ -403,6 +455,14 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, preview: bool) {
         }
         ui.add_space(8.);
     }
+    if comparison.configure
+        && comparison
+            .replies
+            .iter()
+            .all(|r| r.text.is_empty() && r.work.is_none() && r.error.is_empty())
+    {
+        return;
+    }
     let mut rect = ui.available_rect_before_wrap();
     let wide = rect.width() >= 780.;
     if !wide {
@@ -413,10 +473,31 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, preview: bool) {
                 } else {
                     comparison.replies[i].label()
                 };
-                ui.selectable_value(&mut comparison.selected, i, label);
+                let width = (ui.available_width() / (2 - i) as f32 - 6.).max(40.);
+                if ui
+                    .add_sized(
+                        vec2(width, 30.),
+                        egui::Button::selectable(
+                            comparison.selected == i,
+                            RichText::new(label).size(13.),
+                        )
+                        .truncate()
+                        .corner_radius(8),
+                    )
+                    .clicked()
+                {
+                    comparison.selected = i;
+                }
             }
         });
         rect = ui.available_rect_before_wrap();
+    }
+    if wide {
+        let x = rect.center().x;
+        ui.painter().line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(1_f32, Color32::from_gray(27)),
+        );
     }
     for i in 0..2 {
         if !wide && comparison.selected != i {
@@ -435,7 +516,8 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, preview: bool) {
         let reply = &comparison.replies[i];
         pane.label(
             RichText::new(reply.label())
-                .size(12.)
+                .size(14.)
+                .strong()
                 .color(crate::ai_dashboard::provider_color(reply.prefs.provider)),
         );
         pane.add_space(8.);
@@ -451,7 +533,9 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, preview: bool) {
             true,
             reply.prefs.provider,
         );
-        if reply.text.is_empty() {
+        if reply.text.is_empty()
+            && (!comparison.configure || reply.work.is_some() || !reply.error.is_empty())
+        {
             pane.painter().text(
                 reading.left_top() + vec2(0., 8.),
                 egui::Align2::LEFT_TOP,

@@ -50,6 +50,7 @@ mod calendar;
 mod calendar_view;
 mod transfers;
 mod transfers_view;
+mod utility_ui;
 mod monitors;
 mod motion;
 mod platform;

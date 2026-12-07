@@ -1269,6 +1269,7 @@ Visit https://example.com for more.
             app.calendar.view.events=vec![crate::calendar_parse::Event{uid:"meeting".into(),title:"Design review".into(),location:"Studio".into(),start:now+780,end:now+2580,all_day:false,join:Some("https://meet.google.com/example-room".into()),source:1},crate::calendar_parse::Event{uid:"planning".into(),title:"Plan the next release".into(),location:String::new(),start:now+7200,end:now+9000,all_day:false,join:None,source:1}];
             if app.preview_view.as_deref().is_some_and(|v|v.contains("subscribe")){app.calendar.adding=true;}
             if app.preview_view.as_deref().is_some_and(|v|v.contains("12h")){app.settings.clock_24h=false;}
+            if app.preview_view.as_deref()==Some("calendar-empty"){app.calendar.view=crate::calendar::View::default();}
         }
         if app.preview.is_some() && app.preview_view.as_deref().is_some_and(|v|v.starts_with("transfers")||v=="compact-transfer"||v.starts_with("home-tools")) {
             app.tab=if app.preview_view.as_deref().is_some_and(|v|v.starts_with("home-tools")){Tab::Media}else{Tab::Transfers};
@@ -1276,13 +1277,17 @@ Visit https://example.com for more.
             if app.preview_view.as_deref()==Some("transfers-add"){app.transfers.adding=true;app.transfers.folder=Some(PathBuf::from("C:/Demo/Downloads"));}
             if app.preview_view.as_deref()==Some("compact-transfer"){app.island.collapse();app.motion=PanelMotion::new();}
             app.transfers.preview_rate(1);
+            if app.preview_view.as_deref()==Some("transfers-empty"){app.transfers.records.clear();}
+            if app.preview_view.as_deref()==Some("transfers-many"){let source=app.transfers.records[1].clone();app.transfers.records=(0..20).map(|i|{let mut r=source.clone();r.id=100+i;r.name=format!("Project notes {:02}.pdf",i+1);r}).collect();}
             if app.preview_view.as_deref().is_some_and(|v|v.contains("warning")){app.transfers.records[1].error="Copy saved. The source changed or couldn't be removed; both files were kept.".into();app.transfers.records[1].kind="Move".into();}
         }
         if app.preview.is_some() && app.preview_view.as_deref().is_some_and(|v|v.starts_with("notes")||v.starts_with("home-tools")) {
             app.tab=if app.preview_view.as_deref().is_some_and(|v|v.starts_with("home-tools")){Tab::Media}else{Tab::Notes};
             app.notes.book.notes=vec![crate::notes::Note{id:1,title:"A quieter workspace".into(),text:"One task at a time.\n\nKeep the next step small enough to start now.".into(),pinned:true,updated:1,items:vec![crate::notes::Item{text:"Finish the draft".into(),done:false},crate::notes::Item{text:"Clear the desk".into(),done:true}],deleted:false},crate::notes::Note{id:2,title:"Ideas for later".into(),text:"Leave useful thoughts here without losing your focus.".into(),pinned:false,updated:0,items:vec![],deleted:false}];
             app.notes.selected=Some(1);
+            app.notes.browse=!app.preview_view.as_deref().is_some_and(|v|v.contains("editor"));
             if app.preview_view.as_deref().is_some_and(|v|v.contains("notes-find")){app.notes.search="later".into();app.notes.selected=None;}
+            if app.preview_view.as_deref()==Some("notes-empty"){app.notes.book.notes.clear();app.notes.selected=None;}
         }
         if app.preview.is_some()
             && matches!(

@@ -1,4 +1,4 @@
-WINDOWS CUSTOM · NOTCH 0.41.0 — Rust desktop companion for Windows
+WINDOWS CUSTOM · NOTCH 0.42.0 — Rust desktop companion for Windows
 
 RUN
 Double-click Run.cmd. It opens the current build, refreshes the stable Notch.exe
@@ -9,6 +9,12 @@ You can also use the per-user Windows installer and its Start menu shortcut.
 No .NET runtime, browser, web server or account is required to run Notch.
 
 WHAT'S NEW
+0.42 refines Notes, Calendar, Transfers and AI comparison. Notes has preview
+rows and a single writing/checklist scroll area, with list/back navigation in
+a small notch. Calendar features the next meeting once, with a date badge and
+clear Join action. Transfers groups active/recent files with compact actions
+and All/Active/Finished filters. AI comparison uses paired model selectors.
+
 0.41 adds note search (Ctrl+F), new-note focus (Ctrl+N), and opens the note shown
 on Home. Chat find supports Ctrl+G / Ctrl+Shift+G; Escape dismisses find/edit
 before collapsing the island. Transfers show measured speed/ETA and use server

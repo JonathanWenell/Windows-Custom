@@ -36,6 +36,9 @@ fn join(ui: &mut egui::Ui, event: &Event, preview: bool) {
         }
     }
 }
+fn featured_event(event: &Event, next: Option<&Event>) -> bool {
+    next.is_some_and(|n| n.source == event.source && n.uid == event.uid && n.start == event.start)
+}
 fn day_heading(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
     let prefix = if day == today {
         "Today".to_owned()
@@ -49,6 +52,26 @@ fn day_heading(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_featured_meeting_does_not_hide_later_recurrences_or_other_calendars() {
+        let first = crate::calendar_parse::Event {
+            uid: "weekly".into(),
+            title: "Review".into(),
+            location: String::new(),
+            start: 100,
+            end: 200,
+            all_day: false,
+            join: None,
+            source: 1,
+        };
+        assert!(super::featured_event(&first, Some(&first)));
+        let mut later = first.clone();
+        later.start = 300;
+        assert!(!super::featured_event(&later, Some(&first)));
+        later = first.clone();
+        later.source = 2;
+        assert!(!super::featured_event(&later, Some(&first)));
+    }
+    #[test]
     fn relative_days_follow_the_local_date_across_new_year() {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
         assert_eq!(super::day_heading(today, today), "Today · 31 December");
@@ -56,6 +79,76 @@ mod tests {
             super::day_heading(today.succ_opt().unwrap(), today),
             "Tomorrow · 01 January"
         );
+    }
+}
+fn sources(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool) {
+    ui.set_max_width(340.);
+    if calendar.view.sources.is_empty() {
+        ui.label("No calendars added");
+    }
+    let sources = calendar.view.sources.clone();
+    for source in sources {
+        ui.label(RichText::new(&source.name).strong());
+        if source.updated > 0 {
+            if let Some(at) = DateTime::from_timestamp(source.updated, 0) {
+                ui.label(
+                    RichText::new(format!(
+                        "Updated {}",
+                        at.with_timezone(&Local).format("%d %b · %H:%M")
+                    ))
+                    .size(11.)
+                    .color(Color32::from_gray(145)),
+                );
+            }
+        }
+        ui.label(
+            RichText::new(if source.subscription {
+                if source.connected {
+                    "Subscription"
+                } else {
+                    "Saved events · reconnect"
+                }
+            } else {
+                "Imported file"
+            })
+            .size(12.)
+            .color(Color32::from_gray(150)),
+        );
+        if !source.error.is_empty() {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&source.error)
+                        .size(12.)
+                        .color(Color32::from_rgb(220, 172, 111)),
+                )
+                .wrap(),
+            );
+        }
+        if source.subscription
+            && ui
+                .add_enabled(
+                    !calendar.busy && !calendar.view.readonly,
+                    egui::Button::new("Change link…"),
+                )
+                .clicked()
+        {
+            calendar.adding = true;
+            calendar.reconnect = Some(source.id);
+            calendar.name = source.name.clone();
+            ui.close();
+        }
+        if ui
+            .add_enabled(
+                !calendar.busy && !calendar.view.readonly,
+                egui::Button::new("Remove calendar"),
+            )
+            .clicked()
+            && !preview
+        {
+            calendar.send(Command::Remove(source.id));
+            ui.close();
+        }
+        ui.separator();
     }
 }
 pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: bool) {
@@ -80,119 +173,54 @@ pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: 
     ui.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::same(7);
     ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(7);
     ui.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::same(7);
-    ui.horizontal_wrapped(|ui| {
+    use crate::utility_ui as look;
+    ui.horizontal(|ui| {
         ui.label(RichText::new("Calendar").size(18.).strong());
-        if ui
-            .add_enabled(
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let more = look::icon_button(ui, look::Icon::More, true, false, "Calendar sources");
+            egui::Popup::menu(&more).show(|ui| sources(ui, calendar, preview));
+            if look::icon_button(
+                ui,
+                look::Icon::Refresh,
                 !calendar.busy && !calendar.view.readonly,
-                egui::Button::new("Import…"),
+                false,
+                if calendar.busy {
+                    "Refreshing calendars…"
+                } else {
+                    "Refresh calendars"
+                },
             )
-            .on_hover_text("Add an iCalendar (.ics) file")
             .clicked()
-            && !preview
-        {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Calendar file", &["ics"])
-                .pick_file()
+                && !preview
             {
-                calendar.send(Command::Import(path, String::new()));
+                calendar.send(Command::Refresh);
             }
-        }
-        if ui
-            .add_enabled(
+            let add = look::icon_button(
+                ui,
+                look::Icon::Plus,
                 !calendar.busy && !calendar.view.readonly,
-                egui::Button::new("Subscribe…"),
-            )
-            .clicked()
-        {
-            calendar.adding = !calendar.adding;
-            calendar.reconnect = None;
-        }
-        ui.menu_button("Sources", |ui| {
-            if calendar.view.sources.is_empty() {
-                ui.label("No calendars added");
-            }
-            let sources = calendar.view.sources.clone();
-            for source in sources {
-                ui.label(RichText::new(&source.name).strong());
-                if source.updated > 0 {
-                    if let Some(at) = DateTime::from_timestamp(source.updated, 0) {
-                        ui.label(
-                            RichText::new(format!(
-                                "Updated {}",
-                                at.with_timezone(&Local).format("%d %b · %H:%M")
-                            ))
-                            .size(11.)
-                            .color(Color32::from_gray(145)),
-                        );
+                false,
+                "Add a calendar",
+            );
+            egui::Popup::menu(&add).show(|ui| {
+                if ui.button("Import calendar file…").clicked() && !preview {
+                    ui.close();
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Calendar file", &["ics"])
+                        .pick_file()
+                    {
+                        calendar.send(Command::Import(path, String::new()));
                     }
                 }
-                ui.label(
-                    RichText::new(if source.subscription {
-                        if source.connected {
-                            "Subscription"
-                        } else {
-                            "Saved events · reconnect"
-                        }
-                    } else {
-                        "Imported file"
-                    })
-                    .size(12.)
-                    .color(Color32::from_gray(150)),
-                );
-                if !source.error.is_empty() {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(&source.error)
-                                .size(12.)
-                                .color(Color32::from_rgb(220, 172, 111)),
-                        )
-                        .wrap(),
-                    );
-                }
-                if source.subscription
-                    && ui
-                        .add_enabled(
-                            !calendar.busy && !calendar.view.readonly,
-                            egui::Button::new("Change link…"),
-                        )
-                        .clicked()
-                {
+                if ui.button("Subscribe to a calendar…").clicked() {
                     calendar.adding = true;
-                    calendar.reconnect = Some(source.id);
-                    calendar.name = source.name.clone();
+                    calendar.reconnect = None;
                     ui.close();
                 }
-                if ui
-                    .add_enabled(
-                        !calendar.busy && !calendar.view.readonly,
-                        egui::Button::new("Remove calendar"),
-                    )
-                    .clicked()
-                    && !preview
-                {
-                    calendar.send(Command::Remove(source.id));
-                    ui.close();
-                }
-                ui.separator();
-            }
+            });
         });
-        if ui
-            .add_enabled(
-                !calendar.busy && !calendar.view.readonly,
-                egui::Button::new(if calendar.busy {
-                    "Refreshing…"
-                } else {
-                    "Refresh"
-                }),
-            )
-            .clicked()
-            && !preview
-        {
-            calendar.send(Command::Refresh);
-        }
     });
-    ui.add_space(10.);
+    ui.add_space(14.);
     if calendar.adding {
         ui.add(
             egui::TextEdit::singleline(&mut calendar.name)
@@ -255,37 +283,98 @@ pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: 
         ui.add_space(6.);
     }
     let next = calendar.next_meeting(now).cloned();
-    if let Some(event) = next {
-        egui::Frame::new()
-            .fill(Color32::from_gray(19))
-            .corner_radius(12)
-            .inner_margin(14)
-            .show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(&event.title).size(18.).strong()).truncate());
-                ui.add_space(3.);
-                ui.label(
-                    RichText::new(time(&event, clock24))
-                        .size(13.)
-                        .color(Color32::from_gray(170)),
-                );
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(countdown(&event, now)).size(27.));
-                    join(ui, &event, preview);
-                });
-                if !event.location.is_empty()
-                    && event.join.as_deref() != Some(event.location.as_str())
-                {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(&event.location)
-                                .size(12.)
-                                .color(Color32::from_gray(155)),
-                        )
-                        .truncate(),
-                    );
-                }
-            });
-        ui.add_space(12.);
+    if let Some(event) = next.as_ref() {
+        look::section(ui, "Up next", 0);
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 138.), egui::Sense::hover());
+        let badge = egui::Rect::from_min_size(r.min + vec2(0., 8.), vec2(56., 76.));
+        ui.painter().rect_filled(badge, 10, Color32::from_gray(21));
+        if let Some(date) = DateTime::from_timestamp(event.start, 0) {
+            let date = date.with_timezone(&Local);
+            ui.painter().text(
+                badge.center() - vec2(0., 19.),
+                egui::Align2::CENTER_CENTER,
+                date.format("%b").to_string().to_uppercase(),
+                egui::FontId::proportional(12.),
+                look::MUTED,
+            );
+            ui.painter().text(
+                badge.center() + vec2(0., 7.),
+                egui::Align2::CENTER_CENTER,
+                date.format("%d").to_string(),
+                egui::FontId::proportional(30.),
+                look::TEXT,
+            );
+        }
+        let left = r.left() + 74.;
+        let title = egui::Rect::from_min_max(
+            egui::pos2(left, r.top() + 7.),
+            egui::pos2(r.right(), r.top() + 34.),
+        );
+        look::label(ui, title, &event.title, 20., look::TEXT);
+        ui.interact(title, ui.id().with("meeting-title"), egui::Sense::hover())
+            .on_hover_text(&event.title);
+        let time = time(event, clock24);
+        let time = time.split_once(" · ").map(|(_, t)| t).unwrap_or(&time);
+        let detail = format!("{} · {}", time, calendar.source_name(event.source));
+        look::label(
+            ui,
+            egui::Rect::from_min_max(
+                egui::pos2(left, r.top() + 37.),
+                egui::pos2(r.right(), r.top() + 59.),
+            ),
+            &detail,
+            13.,
+            look::MUTED,
+        );
+        let count = egui::Rect::from_min_max(
+            egui::pos2(left, r.top() + 70.),
+            egui::pos2(
+                (r.right() - if event.join.is_some() { 120. } else { 0. }).max(left),
+                r.top() + 105.,
+            ),
+        );
+        look::label(ui, count, &countdown(event, now), 26., look::TEXT);
+        if let Some(link) = event.join.as_ref() {
+            let mut controls = crate::ai_chat_ui::child(
+                ui,
+                egui::Rect::from_min_size(
+                    egui::pos2(r.right() - 110., r.top() + 73.),
+                    vec2(110., 32.),
+                ),
+                "next-meeting-join",
+            );
+            if controls
+                .add_sized(
+                    vec2(110., 32.),
+                    egui::Button::new(
+                        RichText::new("Join meeting")
+                            .size(13.)
+                            .color(Color32::BLACK),
+                    )
+                    .fill(Color32::from_gray(232))
+                    .corner_radius(16),
+                )
+                .clicked()
+                && !preview
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(link));
+            }
+        }
+        if !event.location.is_empty() && event.join.as_deref() != Some(event.location.as_str()) {
+            look::label(
+                ui,
+                egui::Rect::from_min_max(
+                    egui::pos2(left, r.top() + 111.),
+                    egui::pos2(r.right(), r.bottom()),
+                ),
+                &event.location,
+                12.,
+                look::MUTED,
+            );
+        }
+        ui.add_space(10.);
+        look::rule(ui);
+        ui.add_space(14.);
     }
     let rect = ui.available_rect_before_wrap();
     let mut pane = crate::ai_chat_ui::child(ui, rect, "calendar-agenda");
@@ -302,7 +391,7 @@ pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: 
                 .view
                 .events
                 .iter()
-                .filter(|e| e.end >= now)
+                .filter(|e| e.end >= now && !featured_event(e, next.as_ref()))
                 .take(300)
             {
                 let Some(start) = DateTime::from_timestamp(event.start, 0) else {
@@ -366,18 +455,24 @@ pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: 
                 });
                 count += 1;
             }
-            if count == 0 {
-                ui.add_space(24.);
-                ui.label(
-                    RichText::new(if calendar.busy {
+            if count == 0 && next.is_none() {
+                let rect = ui.available_rect_before_wrap();
+                look::empty(
+                    ui,
+                    rect,
+                    look::Icon::Calendar,
+                    if calendar.busy {
                         "Reading calendars…"
                     } else if calendar.view.sources.is_empty() {
-                        "Add a calendar file or subscription to see upcoming events."
+                        "No calendars added"
                     } else {
-                        "No upcoming events in the next 31 days."
-                    })
-                    .size(14.)
-                    .color(Color32::from_gray(165)),
+                        "No upcoming events"
+                    },
+                    if calendar.view.sources.is_empty() {
+                        "Add a calendar from +"
+                    } else {
+                        "Nothing scheduled in the next 31 days"
+                    },
                 );
             }
             if calendar.view.skipped > 0 {

@@ -1,3 +1,11 @@
+0.42.0 · A clearer utility space
+
+- Notes now has a preview browser with pinned/recent groups, a clear selected row and an open writing surface. Wide layouts keep the list beside the editor; narrow layouts use list/back navigation. Note text and checklists share one scroll surface with the new-item field kept in place. Pin/delete actions move to compact controls.
+- Calendar features the next meeting once, with a date badge, clear countdown and primary Join action. The agenda continues with later events and retains other recurrences/calendars. Source, refresh and add actions share a compact toolbar.
+- Transfers groups active jobs and recent files, with All/Active/Finished filters. Smaller file rows retain measured progress/rate/ETA, direct Open and a menu for folder/move/shelf actions. Warnings stay readable without expanding every row.
+- AI comparison uses paired model/effort selectors, clearer reply headings and a quiet divider between answers. Empty result panels are hidden while configuring. Short windows can scroll the configuration.
+- Shared vector controls provide consistent pointer-down, hover and keyboard-focus feedback without scaling text. Empty states, short panes and populated Home layouts are included in native checks.
+
 0.41.0 · Everyday refinements
 
 - Quick Notes searches titles, text and checklists with cached results. Ctrl+F focuses search, Ctrl+N creates and focuses a new note, and the Home block opens the pinned/recent note it displays. Completed checklist text is quieter.
