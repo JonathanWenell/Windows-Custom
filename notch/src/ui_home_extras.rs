@@ -12,23 +12,27 @@ impl Notch {
             HomeWidget::Calendar => {
                 let now=chrono::Utc::now().timestamp();let event=self.calendar.next_meeting(now).cloned();
                 let title=event.as_ref().map(|e|e.title.as_str()).unwrap_or("Calendar");
-                let join_inline=r.height()<65.&&event.as_ref().is_some_and(|e|e.join.is_some());
-                let title_rect=Rect::from_min_size(r.min+vec2(12.,8.),vec2((r.width()-if join_inline{100.}else{24.}).max(1.),24.));
+                let inline=r.height()<65.;let has_join=event.as_ref().is_some_and(|e|e.join.is_some());
+                let title_width=if inline{((r.width()-if has_join{112.}else{24.})*0.58).max(1.)}else{(r.width()-24.).max(1.)};
+                let title_rect=Rect::from_min_size(pos2(r.left()+12.,if inline{r.center().y-12.}else{r.top()+8.}),vec2(title_width,24.));
                 paint_single_line(ui,title_rect,title,heading(13.),WHITE);
                 let detail=event.as_ref().map(|e|crate::calendar::countdown(e,now)).unwrap_or_else(||if self.calendar.view.sources.is_empty(){"Add a calendar".into()}else{"No upcoming meetings".into()});
                 if r.height()>65. {paint_single_line(ui,Rect::from_min_size(r.min+vec2(12.,36.),vec2((r.width()-24.).max(1.),24.)),&detail,body_font(12.),MUTED);}
-                if ui.interact(title_rect,ui.id().with("open-calendar"),Sense::click()).clicked(){self.show(Tab::Calendar,ui.ctx());}
+                else {paint_single_line(ui,Rect::from_min_max(pos2(title_rect.right()+12.,title_rect.top()),pos2((r.right()-if has_join{96.}else{12.}).max(title_rect.right()+12.),title_rect.bottom())),&detail,body_font(12.),MUTED);}
+                let open=ui.interact(r,ui.id().with("open-calendar"),Sense::click()).on_hover_text("Open calendar").clicked();let mut joined=false;
                 if let Some(event)=event {ui.ctx().request_repaint_after(Duration::from_secs(1));if let Some(link)=event.join {
-                    let mut controls=crate::ai_chat_ui::child(ui,Rect::from_min_size(r.right_bottom()-vec2(76.,36.),vec2(66.,28.)),"home-join");
-                    if controls.button("Join").clicked()&&self.preview.is_none(){ui.ctx().open_url(egui::OpenUrl::new_tab(link));}
+                    let join_rect=if inline{Rect::from_center_size(pos2(r.right()-43.,r.center().y),vec2(66.,28.))}else{Rect::from_min_size(r.right_bottom()-vec2(76.,36.),vec2(66.,28.))};
+                    let mut controls=crate::ai_chat_ui::child(ui,join_rect,"home-join");
+                    if controls.button("Join").clicked(){joined=true;if self.preview.is_none(){ui.ctx().open_url(egui::OpenUrl::new_tab(link));}}
                 }}
+                if open&&!joined{self.show(Tab::Calendar,ui.ctx());}
             }
             HomeWidget::Notes => {
                 let note=self.notes.glance();
                 let title=note.map(|n|if n.title.is_empty(){"Untitled note"}else{n.title.as_str()}).unwrap_or("Quick Notes");
                 paint_single_line(ui,Rect::from_min_size(r.min+vec2(12.,10.),vec2(r.width()-24.,24.)),title,heading(13.),WHITE);
-                if r.height()>75. {let text=note.map(|n|n.text.lines().find(|l|!l.trim().is_empty()).unwrap_or("Checklist")).unwrap_or("A space for your next thought");paint_single_line(ui,Rect::from_min_size(r.min+vec2(12.,36.),vec2(r.width()-24.,24.)),text,body_font(12.),MUTED);}
-                if ui.interact(r,ui.id().with("open-notes"),Sense::click()).on_hover_text("Open Quick Notes").clicked(){self.show(Tab::Notes,ui.ctx());}
+                if r.height()>75. {let text=note.map(|n|n.text.lines().find(|l|!l.trim().is_empty()).map(str::to_owned).unwrap_or_else(||if n.items.is_empty(){"Write a note".into()}else{format!("{} of {} done",n.items.iter().filter(|i|i.done).count(),n.items.len())})).unwrap_or_else(||"A space for your next thought".into());paint_single_line(ui,Rect::from_min_size(r.min+vec2(12.,36.),vec2(r.width()-24.,24.)),&text,body_font(12.),MUTED);}
+                if ui.interact(r,ui.id().with("open-notes"),Sense::click()).on_hover_text("Open Quick Notes").clicked(){self.notes.open_glance();self.show(Tab::Notes,ui.ctx());}
             }
             HomeWidget::Ai => {
                 let provider = self.settings.ai.provider;

@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 try {
     $candidates = @(
-        (Join-Path $PSScriptRoot 'Notch-v0.40.0.exe'),
+        (Join-Path $PSScriptRoot 'Notch-v0.41.0.exe'),
         (Join-Path $PSScriptRoot 'portable-rust/Notch.exe'),
         (Join-Path $PSScriptRoot 'Notch.exe')
     )
@@ -31,7 +31,7 @@ try {
         Start-Process -FilePath $executable -WorkingDirectory $binaryFolder -WindowStyle Normal
     }
     [IO.File]::WriteAllText((Join-Path $binaryFolder 'launch-verification.txt'),
-        ('Notch 0.40.0 launch verified. PID: ' + $running[0].Id + [Environment]::NewLine + 'Executable: ' + $executable + [Environment]::NewLine + 'Previous local builds closed; NotchData preserved.'))
+        ('Notch 0.41.0 launch verified. PID: ' + $running[0].Id + [Environment]::NewLine + 'Executable: ' + $executable + [Environment]::NewLine + 'Previous local builds closed; NotchData preserved.'))
 } catch {
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'notch-launch-error.txt'), $_.Exception.Message)
     Add-Type -AssemblyName System.Windows.Forms

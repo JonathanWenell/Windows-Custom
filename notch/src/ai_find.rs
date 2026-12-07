@@ -89,7 +89,7 @@ impl Find {
         self.key = key;
         self.hits.clear();
         if self.open && !self.query.trim().is_empty() {
-            for (index, text) in messages {
+            'messages: for (index, text) in messages {
                 let doc = crate::ai_markdown::parse(text);
                 let mut ordinal = 0;
                 for block in doc.blocks {
@@ -106,7 +106,10 @@ impl Find {
                         _ => vec![],
                     };
                     for text in texts {
-                        for _ in ranges(&text, self.query.trim()).iter() {
+                        for _ in ranges(&text, self.query.trim())
+                            .iter()
+                            .take(10000 - self.hits.len())
+                        {
                             self.hits.push(Hit {
                                 message: *index,
                                 ordinal,
@@ -115,7 +118,7 @@ impl Find {
                         }
                     }
                     if self.hits.len() >= 10000 {
-                        break;
+                        break 'messages;
                     }
                 }
             }
@@ -223,6 +226,21 @@ pub fn target(ui: &egui::Ui, galley: &egui::Galley, rect: Rect, active: Option<u
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn match_limit_applies_to_the_whole_conversation() {
+        let mut find = Find {
+            open: true,
+            query: "x".into(),
+            ..Default::default()
+        };
+        let a = "x ".repeat(9000);
+        let b = "x ".repeat(9000);
+        find.refresh(&[(0, &a), (1, &b)]);
+        assert_eq!(find.hits.len(), 10000);
+        assert_eq!(find.hits.last().unwrap().message, 1);
+        find.step(true);
+        assert_eq!(find.selected, 9999);
+    }
     #[test]
     fn unicode_search_returns_original_byte_boundaries() {
         let text = "Ångström İSTANBUL café CAFÉ";

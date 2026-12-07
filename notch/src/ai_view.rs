@@ -117,6 +117,7 @@ fn chat(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: 
     crate::ai_workspace::show(ui, panel, prefs, preview, chat_contents);
 }
 fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, preview: bool) {
+    if panel.tools.edit.as_ref().is_some_and(|e|e.provider==prefs.provider) && !panel.tools.find.open && ui.input_mut(|i|i.consume_key(egui::Modifiers::NONE,egui::Key::Escape)) {panel.tools.edit=None;panel.focus_draft=true;}
     use crate::ai_chat_ui::{self as chat_ui, Icon};
     let index = prefs.provider.index();
     ui.ctx().data_mut(|d| {
@@ -230,7 +231,7 @@ fn chat_contents(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, 
             ),
             "edit-banner",
         );
-        banner.horizontal(|ui|{ui.label(RichText::new("Editing · keeps the original").size(12.).color(MUTED)).on_hover_text("Resending branches from this message. The previous conversation and draft are saved first.");if ui.small_button("Cancel").clicked(){panel.tools.edit=None;}});
+        banner.horizontal(|ui|{ui.label(RichText::new("Editing · keeps the original").size(12.).color(MUTED)).on_hover_text("Resending branches from this message. The previous conversation and draft are saved first.");if ui.small_button("Cancel").on_hover_text("Cancel editing · Esc").clicked(){panel.tools.edit=None;panel.focus_draft=true;}});
     }
     let mut input = chat_ui::child(ui, text, "chat-composer-input");
     let archive_busy = panel.archive_busy();

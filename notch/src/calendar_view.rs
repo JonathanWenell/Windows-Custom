@@ -36,6 +36,28 @@ fn join(ui: &mut egui::Ui, event: &Event, preview: bool) {
         }
     }
 }
+fn day_heading(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    let prefix = if day == today {
+        "Today".to_owned()
+    } else if Some(day) == today.succ_opt() {
+        "Tomorrow".to_owned()
+    } else {
+        day.format("%A").to_string()
+    };
+    format!("{} · {}", prefix, day.format("%d %B"))
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn relative_days_follow_the_local_date_across_new_year() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        assert_eq!(super::day_heading(today, today), "Today · 31 December");
+        assert_eq!(
+            super::day_heading(today.succ_opt().unwrap(), today),
+            "Tomorrow · 01 January"
+        );
+    }
+}
 pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: bool) {
     if ui.available_height() < 380. {
         egui::ScrollArea::vertical()
@@ -130,7 +152,10 @@ pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: 
                 }
                 if source.subscription
                     && ui
-                        .add_enabled(!calendar.busy, egui::Button::new("Change link…"))
+                        .add_enabled(
+                            !calendar.busy && !calendar.view.readonly,
+                            egui::Button::new("Change link…"),
+                        )
                         .clicked()
                 {
                     calendar.adding = true;
@@ -139,7 +164,10 @@ pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: 
                     ui.close();
                 }
                 if ui
-                    .add_enabled(!calendar.busy, egui::Button::new("Remove calendar"))
+                    .add_enabled(
+                        !calendar.busy && !calendar.view.readonly,
+                        egui::Button::new("Remove calendar"),
+                    )
                     .clicked()
                     && !preview
                 {
@@ -152,7 +180,11 @@ pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: 
         if ui
             .add_enabled(
                 !calendar.busy && !calendar.view.readonly,
-                egui::Button::new("Refresh"),
+                egui::Button::new(if calendar.busy {
+                    "Refreshing…"
+                } else {
+                    "Refresh"
+                }),
             )
             .clicked()
             && !preview
@@ -184,7 +216,11 @@ pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: 
             if ui
                 .add_enabled(
                     !calendar.busy && !calendar.link.trim().is_empty(),
-                    egui::Button::new("Add subscription"),
+                    egui::Button::new(if calendar.reconnect.is_some() {
+                        "Update subscription"
+                    } else {
+                        "Add subscription"
+                    }),
                 )
                 .clicked()
                 && !preview
@@ -195,7 +231,10 @@ pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: 
                     calendar.link.clone(),
                 ));
             }
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add_enabled(!calendar.busy, egui::Button::new("Cancel"))
+                .clicked()
+            {
                 use zeroize::Zeroize;
                 calendar.link.zeroize();
                 calendar.adding = false;
@@ -229,7 +268,7 @@ pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: 
                         .size(13.)
                         .color(Color32::from_gray(170)),
                 );
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(countdown(&event, now)).size(27.));
                     join(ui, &event, preview);
                 });
@@ -270,7 +309,7 @@ pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: 
                     continue;
                 };
                 let start = start.with_timezone(&Local);
-                let next_day = start.format("%A, %d %B").to_string();
+                let next_day = day_heading(start.date_naive(), Local::now().date_naive());
                 if day != next_day {
                     ui.add_space(8.);
                     ui.label(
@@ -284,29 +323,38 @@ pub fn show(ui: &mut egui::Ui, calendar: &mut Calendar, preview: bool, clock24: 
                 }
                 ui.push_id((&event.uid, event.start, event.source), |ui| {
                     ui.horizontal(|ui| {
+                        let time_width = if clock24 { 56. } else { 82. };
+                        let join_width = if event.join.is_some() { 110. } else { 0. };
                         ui.add_sized(
-                            vec2(56., 28.),
+                            vec2(time_width, 32.),
                             egui::Label::new(
                                 RichText::new(if event.all_day {
                                     "All day".into()
                                 } else {
                                     start
-                                        .format(if clock24 { "%H:%M" } else { "%I:%M %p" })
+                                        .format(if clock24 { "%H:%M" } else { "%-I:%M %p" })
                                         .to_string()
                                 })
                                 .size(13.)
                                 .color(Color32::from_gray(175)),
-                            ),
+                            )
+                            .truncate(),
                         );
                         ui.vertical(|ui| {
-                            ui.set_width((rect.width() - 180.).max(80.));
+                            ui.set_width(
+                                (rect.width()
+                                    - time_width
+                                    - join_width
+                                    - ui.spacing().item_spacing.x * 2.)
+                                    .max(40.),
+                            );
                             ui.add(
                                 egui::Label::new(RichText::new(&event.title).size(14.)).truncate(),
                             );
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(calendar.source_name(event.source))
-                                        .size(11.)
+                                        .size(12.)
                                         .color(Color32::from_gray(145)),
                                 )
                                 .truncate(),

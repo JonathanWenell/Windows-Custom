@@ -479,7 +479,7 @@ impl Calendar {
         self.view
             .events
             .iter()
-            .filter(|e| !e.all_day && e.end >= now)
+            .filter(|e| !e.all_day && e.end > now)
             .min_by_key(|e| e.start)
     }
     pub fn source_name(&self, id: u64) -> &str {
@@ -514,6 +514,31 @@ pub fn countdown(event: &Event, now: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn next_meeting_skips_finished_and_all_day_events() {
+        let mut calendar = Calendar::new(
+            std::env::temp_dir().join(format!("notch-calendar-next-{}", std::process::id())),
+            egui::Context::default(),
+        );
+        let event = |title: &str, start, end, all_day| Event {
+            uid: title.into(),
+            title: title.into(),
+            location: String::new(),
+            start,
+            end,
+            all_day,
+            join: None,
+            source: 1,
+        };
+        calendar.view.events = vec![
+            event("Finished", 0, 100, false),
+            event("All day", 0, 999, true),
+            event("Current", 80, 150, false),
+            event("Next", 160, 200, false),
+        ];
+        assert_eq!(calendar.next_meeting(100).unwrap().title, "Current");
+        assert_eq!(calendar.next_meeting(150).unwrap().title, "Next");
+    }
     #[test]
     fn subscriptions_require_https_and_never_embed_sign_in() {
         assert_eq!(

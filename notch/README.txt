@@ -1,4 +1,4 @@
-WINDOWS CUSTOM · NOTCH 0.40.0 — Rust desktop companion for Windows
+WINDOWS CUSTOM · NOTCH 0.41.0 — Rust desktop companion for Windows
 
 RUN
 Double-click Run.cmd. It opens the current build, refreshes the stable Notch.exe
@@ -9,6 +9,13 @@ You can also use the per-user Windows installer and its Start menu shortcut.
 No .NET runtime, browser, web server or account is required to run Notch.
 
 WHAT'S NEW
+0.41 adds note search (Ctrl+F), new-note focus (Ctrl+N), and opens the note shown
+on Home. Chat find supports Ctrl+G / Ctrl+Shift+G; Escape dismisses find/edit
+before collapsing the island. Transfers show measured speed/ETA and use server
+filenames. Successful copies stay accessible if removing a move source fails.
+Calendar has clearer day/time labels and retains its countdown in shallow Home
+slots. Progress respects reduced motion; empty files show complete correctly.
+
 0.40 adds conversation find (Ctrl+F), edit/resend, retry and model comparisons.
 Right-click a message for actions. Earlier versions save before branching.
 Quick Notes provides encrypted autosave, checklists, pins and trash recovery.

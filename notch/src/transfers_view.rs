@@ -146,16 +146,20 @@ pub fn show(ui: &mut egui::Ui, transfers: &mut Transfers, preview: bool) -> Opti
                         );
                     });
                     if record.active() {
-                        let bar = egui::ProgressBar::new(record.fraction().unwrap_or(0.))
+                        let reduced=ui.ctx().data(|d|d.get_temp::<bool>(egui::Id::new("reduce-motion")).unwrap_or(false));
+                        let fraction=record.fraction().map(|n|if reduced{n}else{ui.ctx().animate_value_with_time(ui.id().with("byte-progress"),n,0.12)}).unwrap_or(0.);
+                        let bar = egui::ProgressBar::new(fraction)
                             .desired_height(3.)
-                            .animate(record.state == State::Running && record.total.is_none())
+                            .animate(!reduced && record.state == State::Running && record.total.is_none())
                             .fill(Color32::from_rgb(138, 220, 159));
                         ui.add(bar);
                     }
                     ui.horizontal_wrapped(|ui| {
+                        let mut detail=format!("{} · {}",record.kind,record.detail());
+                        if let Some(rate)=transfers.live_detail(record.id){detail.push_str(" · ");detail.push_str(&rate);}
                         ui.add(
                             egui::Label::new(
-                                RichText::new(format!("{} · {}", record.kind, record.detail()))
+                                RichText::new(detail)
                                     .size(12.)
                                     .color(if record.state == State::Failed {
                                         Color32::from_rgb(220, 172, 111)
@@ -182,13 +186,13 @@ pub fn show(ui: &mut egui::Ui, transfers: &mut Transfers, preview: bool) -> Opti
                                 transfers.cancel(record.id);
                             }
                         } else if record.state == State::Complete {
-                            if let Some(path) = record.path {
+                            if let Some(path) = record.path.as_ref() {
                                 if ui.button("Open").clicked() && !preview {
-                                    crate::platform::open_path(&path);
+                                    transfers.error=if crate::platform::open_path(&path){String::new()}else{"Couldn't open this file. It may have been moved or removed.".into()};
                                 }
                                 if ui.button("Folder").clicked() && !preview {
                                     if let Some(folder) = path.parent() {
-                                        crate::platform::open_path(folder);
+                                        transfers.error=if crate::platform::open_path(folder){String::new()}else{"Couldn't open this folder.".into()};
                                     }
                                 }
                                 if ui.button("Move…").clicked() && !preview {
@@ -200,11 +204,12 @@ pub fn show(ui: &mut egui::Ui, transfers: &mut Transfers, preview: bool) -> Opti
                                     }
                                 }
                                 if ui.button("Add to shelf").clicked() && !preview {
-                                    shelf = Some(path);
+                                    shelf = Some(path.clone());
                                 }
                             }
                         }
                     });
+                    if record.state==State::Complete && !record.error.is_empty(){ui.add(egui::Label::new(RichText::new(&record.error).size(12.).color(Color32::from_rgb(220,172,111))).wrap());}
                     ui.add_space(12.);
                     ui.separator();
                 });

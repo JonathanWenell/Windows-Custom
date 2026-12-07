@@ -1263,22 +1263,26 @@ Visit https://example.com for more.
                 }
             }
         }
-        if app.preview.is_some() && app.preview_view.as_deref().is_some_and(|v|v.starts_with("calendar")) {
-            app.tab=Tab::Calendar;app.calendar.busy=false;let now=chrono::Utc::now().timestamp();
+        if app.preview.is_some() && app.preview_view.as_deref().is_some_and(|v|v.starts_with("calendar")||v.starts_with("home-tools")) {
+            app.tab=if app.preview_view.as_deref().is_some_and(|v|v.starts_with("home-tools")){Tab::Media}else{Tab::Calendar};app.calendar.busy=false;let now=chrono::Utc::now().timestamp();
             app.calendar.view.sources=vec![crate::calendar::Source{id:1,name:"Work".into(),subscription:false,updated:now,connected:true,error:String::new()}];
             app.calendar.view.events=vec![crate::calendar_parse::Event{uid:"meeting".into(),title:"Design review".into(),location:"Studio".into(),start:now+780,end:now+2580,all_day:false,join:Some("https://meet.google.com/example-room".into()),source:1},crate::calendar_parse::Event{uid:"planning".into(),title:"Plan the next release".into(),location:String::new(),start:now+7200,end:now+9000,all_day:false,join:None,source:1}];
             if app.preview_view.as_deref().is_some_and(|v|v.contains("subscribe")){app.calendar.adding=true;}
+            if app.preview_view.as_deref().is_some_and(|v|v.contains("12h")){app.settings.clock_24h=false;}
         }
-        if app.preview.is_some() && app.preview_view.as_deref().is_some_and(|v|v.starts_with("transfers")||v=="compact-transfer") {
-            app.tab=Tab::Transfers;
+        if app.preview.is_some() && app.preview_view.as_deref().is_some_and(|v|v.starts_with("transfers")||v=="compact-transfer"||v.starts_with("home-tools")) {
+            app.tab=if app.preview_view.as_deref().is_some_and(|v|v.starts_with("home-tools")){Tab::Media}else{Tab::Transfers};
             app.transfers.records=vec![crate::transfers::Record{id:1,name:"Session recordings.zip".into(),kind:"Download".into(),state:crate::transfers::State::Running,done:28*1024*1024,total:Some(80*1024*1024),path:None,error:String::new(),at:0},crate::transfers::Record{id:2,name:"Project notes.pdf".into(),kind:"Copy".into(),state:crate::transfers::State::Complete,done:2350000,total:Some(2350000),path:Some(PathBuf::from("C:/Demo/Project notes.pdf")),error:String::new(),at:0}];
             if app.preview_view.as_deref()==Some("transfers-add"){app.transfers.adding=true;app.transfers.folder=Some(PathBuf::from("C:/Demo/Downloads"));}
             if app.preview_view.as_deref()==Some("compact-transfer"){app.island.collapse();app.motion=PanelMotion::new();}
+            app.transfers.preview_rate(1);
+            if app.preview_view.as_deref().is_some_and(|v|v.contains("warning")){app.transfers.records[1].error="Copy saved. The source changed or couldn't be removed; both files were kept.".into();app.transfers.records[1].kind="Move".into();}
         }
-        if app.preview.is_some() && app.preview_view.as_deref().is_some_and(|v|v.starts_with("notes")) {
-            app.tab=Tab::Notes;
+        if app.preview.is_some() && app.preview_view.as_deref().is_some_and(|v|v.starts_with("notes")||v.starts_with("home-tools")) {
+            app.tab=if app.preview_view.as_deref().is_some_and(|v|v.starts_with("home-tools")){Tab::Media}else{Tab::Notes};
             app.notes.book.notes=vec![crate::notes::Note{id:1,title:"A quieter workspace".into(),text:"One task at a time.\n\nKeep the next step small enough to start now.".into(),pinned:true,updated:1,items:vec![crate::notes::Item{text:"Finish the draft".into(),done:false},crate::notes::Item{text:"Clear the desk".into(),done:true}],deleted:false},crate::notes::Note{id:2,title:"Ideas for later".into(),text:"Leave useful thoughts here without losing your focus.".into(),pinned:false,updated:0,items:vec![],deleted:false}];
             app.notes.selected=Some(1);
+            if app.preview_view.as_deref().is_some_and(|v|v.contains("notes-find")){app.notes.search="later".into();app.notes.selected=None;}
         }
         if app.preview.is_some()
             && matches!(
@@ -6172,6 +6176,10 @@ impl eframe::App for Notch {
         if !resize_escape
             && !shortcut_escape
             && !sleep_escape
+            && !(self.tab==Tab::Ai && !self.ai.tools.compare.open &&
+                ((self.ai.tools.find.open&&(self.ai.page==crate::ai::Page::Chat||(self.ai.page==crate::ai::Page::Archives&&self.ai.archive_view.is_some())))||
+                 (self.ai.page==crate::ai::Page::Chat&&self.ai.local_view.is_none()&&self.ai.archive_view.is_none()&&self.ai.tools.edit.as_ref().is_some_and(|e|e.provider==self.settings.ai.provider))))
+            && !(self.tab==Tab::Notes&&ctx.data(|d|d.get_temp::<bool>(egui::Id::new("notes-search-focused")).unwrap_or(false)))
             && ctx.input(|i| i.key_pressed(egui::Key::Escape))
         {
             self.popups.dismiss();

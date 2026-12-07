@@ -1,3 +1,12 @@
+0.41.0 · Everyday refinements
+
+- Quick Notes searches titles, text and checklists with cached results. Ctrl+F focuses search, Ctrl+N creates and focuses a new note, and the Home block opens the pinned/recent note it displays. Completed checklist text is quieter.
+- Chat search updates its count in the same frame, supports Ctrl+G/Ctrl+Shift+G and retains focus on Enter. Escape closes search or editing before collapsing the notch and restores writing focus. Large chats cap search at 10,000 matches across the whole transcript; narrow controls reserve space for the count.
+- Transfers use safe server-suggested filenames, including UTF-8 filenames and quoted semicolons. Completed records show the actual conflict-resolved filename. Measured speed and ETA appear while running, with a smoother progress bar that respects reduced motion.
+- If a move saves a copy but the source changes or cannot be removed, the result stays accessible with a clear warning. Both files are kept. File-open failures are reported, and empty-file completion shows a full indicator.
+- Calendar day headings use Today/Tomorrow. Twelve-hour agenda times have dedicated space, subscription actions show their current state, and finished meetings leave the next-meeting slot immediately. Shallow Home calendar blocks retain countdown and Join; the block opens the agenda without stealing the Join click.
+- Native checks include populated Home blocks in all layouts, shallow calendar placement, short panes, note search, transfer warnings and AI search/editing.
+
 0.40.0 · Conversations and everyday tools
 
 - Added in-chat find with highlighted matches, Unicode-safe ranges and next/previous navigation. Search covers rendered text, code and tables, including opened PC/saved chats.

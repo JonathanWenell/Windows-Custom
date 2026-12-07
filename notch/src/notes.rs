@@ -83,6 +83,10 @@ pub struct Notes {
     rx: mpsc::Receiver<(u64, Result<(), String>)>,
     new_items: std::collections::HashMap<u64, String>,
     confirm_empty: bool,
+    pub search: String,
+    search_cache: Option<(u64, String, bool, Vec<u64>)>,
+    focus_search: bool,
+    focus_title: bool,
 }
 impl Notes {
     pub fn new(root: PathBuf, ctx: egui::Context) -> Self {
@@ -114,6 +118,10 @@ impl Notes {
             rx,
             new_items: Default::default(),
             confirm_empty: false,
+            search: String::new(),
+            search_cache: None,
+            focus_search: false,
+            focus_title: false,
         }
     }
     fn touch(&mut self) {
@@ -148,6 +156,8 @@ impl Notes {
         });
         self.selected = Some(id);
         self.trash = false;
+        self.search.clear();
+        self.focus_title = true;
         self.touch();
     }
     pub fn tick(&mut self, ctx: &egui::Context) {
@@ -205,6 +215,36 @@ impl Notes {
             .filter(|n| !n.deleted)
             .max_by_key(|n| (n.pinned, n.updated))
     }
+    pub fn open_glance(&mut self) {
+        self.selected = self.glance().map(|n| n.id);
+        self.trash = false;
+        self.search.clear();
+    }
+    fn matching(&mut self) -> Vec<u64> {
+        if let Some((revision, query, trash, ids)) = &self.search_cache {
+            if *revision == self.revision && query == &self.search && *trash == self.trash {
+                return ids.clone();
+            }
+        }
+        let query = self.search.trim().to_lowercase();
+        let ids: Vec<_> = self
+            .book
+            .notes
+            .iter()
+            .filter(|n| n.deleted == self.trash)
+            .filter(|n| {
+                query.is_empty()
+                    || n.title.to_lowercase().contains(&query)
+                    || n.text.to_lowercase().contains(&query)
+                    || n.items
+                        .iter()
+                        .any(|i| i.text.to_lowercase().contains(&query))
+            })
+            .map(|n| n.id)
+            .collect();
+        self.search_cache = Some((self.revision, self.search.clone(), self.trash, ids.clone()));
+        ids
+    }
     pub fn show(&mut self, ui: &mut egui::Ui, preview: bool) {
         if ui.available_height() < 350. {
             egui::ScrollArea::vertical()
@@ -226,6 +266,12 @@ impl Notes {
         ui.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::same(7);
         self.tick(ui.ctx());
         let bounds = ui.available_rect_before_wrap();
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::N)) {
+            self.add();
+        }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F)) {
+            self.focus_search = true;
+        }
         ui.horizontal(|ui| {
             ui.label(RichText::new("Quick Notes").size(18.).strong());
             if ui
@@ -267,8 +313,31 @@ impl Notes {
             .on_hover_text(status);
         });
         ui.add_space(10.);
+        let search = ui.add(
+            egui::TextEdit::singleline(&mut self.search)
+                .id_salt("notes-find")
+                .hint_text("Find a note…")
+                .char_limit(128)
+                .desired_width((ui.available_width() - 12.).max(60.))
+                .margin(vec2(6., 5.)),
+        );
+        if self.focus_search {
+            search.request_focus();
+            self.focus_search = false;
+        }
+        let search_focused = search.has_focus();
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("notes-search-focused"), search_focused));
+        if search.has_focus()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.search.clear();
+            search.surrender_focus();
+        }
+        let search_changed = search.changed();
+        ui.add_space(8.);
         if self.confirm_empty {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Permanently remove deleted notes?");
                 if ui.button("Remove").clicked() {
                     self.book.notes.retain(|n| !n.deleted);
@@ -291,11 +360,12 @@ impl Notes {
             );
         }
         let content = ui.available_rect_before_wrap();
+        let matches = self.matching();
         let mut rows: Vec<_> = self
             .book
             .notes
             .iter()
-            .filter(|n| n.deleted == self.trash)
+            .filter(|n| matches.contains(&n.id))
             .map(|n| {
                 (
                     n.id,
@@ -347,7 +417,13 @@ impl Notes {
                 });
             ui.available_rect_before_wrap()
         };
-        if !rows.iter().any(|n| Some(n.0) == self.selected) {
+        if search_changed
+            || !self
+                .book
+                .notes
+                .iter()
+                .any(|n| Some(n.id) == self.selected && n.deleted == self.trash)
+        {
             self.selected = rows.first().map(|n| n.0);
         }
         let Some(index) = self
@@ -359,7 +435,9 @@ impl Notes {
             ui.painter().text(
                 editor.center(),
                 egui::Align2::CENTER_CENTER,
-                if self.trash {
+                if !self.search.trim().is_empty() {
+                    "No matching notes"
+                } else if self.trash {
                     "No deleted notes"
                 } else {
                     "A little space for your next thought."
@@ -375,17 +453,21 @@ impl Notes {
         let mut changed = false;
         pane.add_enabled_ui(!self.readonly, |ui| {
             ui.horizontal(|ui| {
-                changed |= ui
-                    .add(
-                        egui::TextEdit::singleline(&mut note.title)
-                            .hint_text("Untitled note")
-                            .char_limit(180)
-                            .font(egui::FontId::proportional(19.))
-                            .frame(false)
-                            .margin(vec2(0., 0.))
-                            .desired_width((ui.available_width() - 112.).max(70.)),
-                    )
-                    .changed();
+                let title = ui.add(
+                    egui::TextEdit::singleline(&mut note.title)
+                        .id_salt(("note-title", note.id))
+                        .hint_text("Untitled note")
+                        .char_limit(180)
+                        .font(egui::FontId::proportional(19.))
+                        .frame(false)
+                        .margin(vec2(0., 0.))
+                        .desired_width((ui.available_width() - 112.).max(70.)),
+                );
+                changed |= title.changed();
+                if self.focus_title {
+                    title.request_focus();
+                    self.focus_title = false;
+                }
                 if ui.selectable_label(note.pinned, "Pin").clicked() {
                     note.pinned = !note.pinned;
                     changed = true;
@@ -448,6 +530,11 @@ impl Notes {
                                 changed |= ui
                                     .add(
                                         egui::TextEdit::singleline(&mut item.text)
+                                            .text_color(if item.done {
+                                                Color32::from_gray(135)
+                                            } else {
+                                                Color32::from_gray(232)
+                                            })
                                             .char_limit(2048)
                                             .desired_width((ui.available_width() - 40.).max(20.))
                                             .frame(false)
@@ -501,6 +588,61 @@ impl Notes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn notes_render_search_and_focus_inside_a_real_egui_frame() {
+        let ctx = egui::Context::default();
+        let root = std::env::temp_dir().join(format!("notch-notes-frame-{}", std::process::id()));
+        let mut notes = Notes::new(root.clone(), ctx.clone());
+        notes.add();
+        notes.book.notes[0].title = "First note".into();
+        notes.touch();
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(480., 600.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| notes.show(ui, true));
+            },
+        );
+        assert_eq!(notes.selected, Some(notes.book.notes[0].id));
+        assert!(!notes.focus_title);
+        notes.flush();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn searching_checks_body_and_checklists_and_home_opens_the_pinned_note() {
+        let root = std::env::temp_dir().join(format!("notch-notes-find-{}", std::process::id()));
+        let mut notes = Notes::new(root.clone(), egui::Context::default());
+        notes.add();
+        let pinned = notes.selected.unwrap();
+        notes.book.notes[0].title = "Pinned".into();
+        notes.book.notes[0].pinned = true;
+        notes.book.notes[0].items.push(Item {
+            text: "Ångström review".into(),
+            done: false,
+        });
+        notes.add();
+        notes.book.notes[1].text = "Draft for the release".into();
+        notes.touch();
+        notes.search = "ÅNGSTRÖM".into();
+        assert_eq!(notes.matching(), vec![pinned]);
+        notes.search = "draft".into();
+        assert_eq!(notes.matching(), vec![notes.book.notes[1].id]);
+        notes.book.notes[1].deleted = true;
+        notes.touch();
+        assert!(notes.matching().is_empty());
+        notes.trash = true;
+        assert_eq!(notes.matching(), vec![notes.book.notes[1].id]);
+        notes.open_glance();
+        assert!(!notes.trash && notes.search.is_empty());
+        assert_eq!(notes.selected, Some(pinned));
+        notes.flush();
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn notes_roundtrip_protects_text_and_preserves_checklists_and_pins() {
         let root = std::env::temp_dir().join(format!("notch-notes-{}", std::process::id()));

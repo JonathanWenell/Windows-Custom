@@ -38,6 +38,9 @@ impl Record {
         matches!(self.state, State::Queued | State::Running)
     }
     pub fn fraction(&self) -> Option<f32> {
+        if self.state == State::Complete {
+            return Some(1.);
+        }
         self.total
             .filter(|n| *n > 0)
             .map(|n| (self.done as f64 / n as f64).clamp(0., 1.) as f32)
@@ -76,6 +79,54 @@ struct Job {
     folder: PathBuf,
     cancel: Arc<AtomicBool>,
 }
+#[derive(Debug)]
+struct Outcome {
+    path: PathBuf,
+    bytes: u64,
+    source_removed: bool,
+    warning: String,
+}
+struct Rate {
+    at: Instant,
+    done: u64,
+    speed: Option<f64>,
+}
+impl Rate {
+    fn new(now: Instant) -> Self {
+        Self {
+            at: now,
+            done: 0,
+            speed: None,
+        }
+    }
+    fn observe(&mut self, done: u64, now: Instant) {
+        let elapsed = now.saturating_duration_since(self.at).as_secs_f64();
+        if elapsed < 0.2 {
+            return;
+        }
+        let speed = done.saturating_sub(self.done) as f64 / elapsed;
+        self.speed = Some(self.speed.map_or(speed, |old| old * 0.65 + speed * 0.35));
+        self.at = now;
+        self.done = done;
+    }
+    fn detail(&self, total: Option<u64>, done: u64) -> Option<String> {
+        let speed = self.speed.filter(|s| *s >= 1.)?;
+        let mut text = format!("{}/s", bytes(speed as u64));
+        if let Some(total) = total.filter(|n| *n > done) {
+            let seconds = ((total - done) as f64 / speed).ceil() as u64;
+            let eta = if seconds < 60 {
+                format!("{seconds}s left")
+            } else if seconds < 3600 {
+                format!("{}m {}s left", seconds / 60, seconds % 60)
+            } else {
+                format!("{}h {}m left", seconds / 3600, seconds % 3600 / 60)
+            };
+            text.push_str(" · ");
+            text.push_str(&eta);
+        }
+        Some(text)
+    }
+}
 enum Command {
     Start(Record, Job),
     Save(Vec<Record>),
@@ -83,7 +134,7 @@ enum Command {
 }
 enum Update {
     Progress(u64, u64, Option<u64>),
-    Finished(u64, Result<(PathBuf, u64), String>),
+    Finished(u64, Result<Outcome, String>),
     Saved(Result<(), String>),
 }
 pub struct Transfers {
@@ -96,6 +147,7 @@ pub struct Transfers {
     jobs: HashMap<u64, Job>,
     active: Option<u64>,
     finished: Option<(u64, Instant)>,
+    rates: HashMap<u64, Rate>,
     tx: mpsc::Sender<Command>,
     rx: mpsc::Receiver<Update>,
 }
@@ -183,6 +235,77 @@ pub fn filename(raw: &str) -> String {
         name.insert(0, '_')
     }
     name
+}
+fn percent_name(raw: &str) -> Option<String> {
+    let b = raw.as_bytes();
+    let mut result = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hi = (*b.get(i + 1)? as char).to_digit(16)?;
+            let lo = (*b.get(i + 2)? as char).to_digit(16)?;
+            result.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            result.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(result).ok()
+}
+fn suggested_name(header: Option<&str>, fallback: &str) -> String {
+    let Some(header) = header.filter(|s| s.len() <= 8192) else {
+        return fallback.into();
+    };
+    let mut parts = Vec::new();
+    let (mut start, mut quoted, mut escape) = (0, false, false);
+    for (i, b) in header.bytes().enumerate() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if quoted && b == b'\\' {
+            escape = true;
+        } else if b == b'"' {
+            quoted = !quoted;
+        } else if b == b';' && !quoted {
+            parts.push(&header[start..i]);
+            start = i + 1;
+        }
+    }
+    parts.push(&header[start..]);
+    let mut simple = None;
+    for part in parts.into_iter().skip(1) {
+        let Some((key, value)) = part.trim().split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(value)
+            .replace("\\\"", "\"")
+            .replace("\\\\", "\\");
+        if key.trim().eq_ignore_ascii_case("filename*") {
+            let mut pieces = value.splitn(3, '\'');
+            if pieces
+                .next()
+                .is_some_and(|s| s.eq_ignore_ascii_case("utf-8"))
+            {
+                let _ = pieces.next();
+                if let Some(name) = pieces
+                    .next()
+                    .and_then(percent_name)
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    return filename(&name);
+                }
+            }
+        } else if key.trim().eq_ignore_ascii_case("filename") && !value.trim().is_empty() {
+            simple = Some(filename(&value));
+        }
+    }
+    simple.unwrap_or_else(|| fallback.into())
 }
 fn url_name(u: &url::Url) -> String {
     let raw = u
@@ -338,7 +461,7 @@ fn run(
     record: &Record,
     job: &Job,
     progress: impl FnMut(u64, Option<u64>),
-) -> Result<(PathBuf, u64), String> {
+) -> Result<Outcome, String> {
     match &job.source {
         Source::Local(path, remove) => {
             let mut file = File::open(path).map_err(|_| "Couldn't open the source file.")?;
@@ -369,18 +492,23 @@ fn run(
                     write_zone(&result.0, &text);
                 }
             }
+            let mut outcome = Outcome {
+                path: result.0,
+                bytes: result.1,
+                source_removed: false,
+                warning: String::new(),
+            };
             if *remove {
                 let same = fs::metadata(path).is_ok_and(|after| {
                     after.len() == before.len() && after.modified().ok() == before.modified().ok()
                 });
                 if !same || fs::remove_file(path).is_err() {
-                    return Err(format!(
-                        "Copied to {}. The source changed or couldn't be removed; both files were kept.",
-                        result.0.display()
-                    ));
+                    outcome.warning="Copy saved. The source changed or couldn't be removed; both files were kept.".into();
+                } else {
+                    outcome.source_removed = true;
                 }
             }
-            Ok(result)
+            Ok(outcome)
         }
         Source::Download(link) => {
             let u = download_url(link)?;
@@ -400,6 +528,13 @@ fn run(
             if response.status().as_u16() != 200 {
                 return Err("This server didn't return a complete downloadable file.".into());
             }
+            let name = suggested_name(
+                response
+                    .headers()
+                    .get("content-disposition")
+                    .and_then(|h| h.to_str().ok()),
+                &record.name,
+            );
             let total = if response
                 .headers()
                 .get("content-encoding")
@@ -417,14 +552,19 @@ fn run(
             let result = stream(
                 response.body_mut().as_reader(),
                 &job.folder,
-                &record.name,
+                &name,
                 record.id,
                 total,
                 &job.cancel,
                 progress,
             )?;
             write_zone(&result.0, "[ZoneTransfer]\r\nZoneId=3\r\n");
-            Ok(result)
+            Ok(Outcome {
+                path: result.0,
+                bytes: result.1,
+                source_removed: false,
+                warning: String::new(),
+            })
         }
     }
 }
@@ -481,6 +621,7 @@ impl Transfers {
             jobs: HashMap::new(),
             active: None,
             finished: None,
+            rates: HashMap::new(),
             tx,
             rx,
         }
@@ -594,6 +735,10 @@ impl Transfers {
         while let Ok(update) = self.rx.try_recv() {
             match update {
                 Update::Progress(id, done, total) => {
+                    self.rates
+                        .entry(id)
+                        .or_insert_with(|| Rate::new(Instant::now()))
+                        .observe(done, Instant::now());
                     if let Some(r) = self.records.iter_mut().find(|r| r.id == id) {
                         r.done = done;
                         r.total = total;
@@ -605,26 +750,39 @@ impl Transfers {
                     }
                 }
                 Update::Finished(id, result) => {
-                    if let Ok((target, _)) = &result {
+                    if let Ok(outcome) = &result {
                         if let Some(Job {
                             source: Source::Local(source, true),
                             ..
                         }) = self.jobs.get(&id)
                         {
                             for record in &mut self.records {
-                                if record.path.as_ref() == Some(source) {
-                                    record.path = Some(target.clone());
+                                if outcome.source_removed && record.path.as_ref() == Some(source) {
+                                    record.path = Some(outcome.path.clone());
+                                    record.name = outcome
+                                        .path
+                                        .file_name()
+                                        .unwrap_or_default()
+                                        .to_string_lossy()
+                                        .to_string();
                                 }
                             }
                         }
                     }
                     if let Some(r) = self.records.iter_mut().find(|r| r.id == id) {
                         match result {
-                            Ok((path, n)) => {
+                            Ok(outcome) => {
                                 r.state = State::Complete;
-                                r.done = n;
-                                r.total = Some(n);
-                                r.path = Some(path);
+                                r.done = outcome.bytes;
+                                r.total = Some(outcome.bytes);
+                                r.name = outcome
+                                    .path
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .to_string();
+                                r.path = Some(outcome.path);
+                                r.error = outcome.warning;
                                 self.finished = Some((id, Instant::now()));
                             }
                             Err(e) => {
@@ -638,6 +796,7 @@ impl Transfers {
                         }
                     }
                     self.jobs.remove(&id);
+                    self.rates.remove(&id);
                     self.active = None;
                     changed = true;
                 }
@@ -691,6 +850,19 @@ impl Transfers {
             .get(&id)
             .is_some_and(|j| j.cancel.load(Ordering::Relaxed))
     }
+    pub fn live_detail(&self, id: u64) -> Option<String> {
+        let record = self
+            .records
+            .iter()
+            .find(|r| r.id == id && r.state == State::Running)?;
+        self.rates.get(&id)?.detail(record.total, record.done)
+    }
+    pub fn preview_rate(&mut self, id: u64) {
+        let now = Instant::now();
+        let mut rate = Rate::new(now - Duration::from_secs(1));
+        rate.observe(8 * 1024 * 1024, now);
+        self.rates.insert(id, rate);
+    }
     pub fn clear_finished(&mut self) {
         self.records.retain(|r| r.active());
         self.persist();
@@ -735,6 +907,78 @@ impl Drop for Transfers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn server_filenames_are_decoded_and_sanitized_without_losing_quoted_semicolons() {
+        assert_eq!(
+            suggested_name(Some("attachment; filename=\"a;b.pdf\""), "download"),
+            "a;b.pdf"
+        );
+        assert_eq!(
+            suggested_name(
+                Some("attachment; filename=old.pdf; filename*=UTF-8''%C3%85rsrapport.pdf"),
+                "download"
+            ),
+            "Årsrapport.pdf"
+        );
+        assert_eq!(
+            suggested_name(Some("attachment; filename=../../CON.txt"), "download"),
+            "_CON.txt"
+        );
+        assert_eq!(
+            suggested_name(
+                Some("attachment; filename*=UTF-8''%ZZ; filename=safe.txt"),
+                "download"
+            ),
+            "safe.txt"
+        );
+        assert_eq!(suggested_name(None, "original.bin"), "original.bin");
+    }
+    #[test]
+    fn transfer_speed_uses_measured_samples_and_unknown_sizes_have_no_eta() {
+        let now = Instant::now();
+        let mut rate = Rate::new(now);
+        assert!(rate.detail(Some(1000), 0).is_none());
+        rate.observe(1000, now + Duration::from_secs(1));
+        assert_eq!(rate.detail(Some(3000), 1000).unwrap(), "1000 B/s · 2s left");
+        assert_eq!(rate.detail(None, 1000).unwrap(), "1000 B/s");
+    }
+    #[test]
+    fn moving_a_changed_source_keeps_both_files_and_returns_the_saved_copy() {
+        let dir = root();
+        let source = dir.join("source.txt");
+        fs::write(&source, b"original").unwrap();
+        let target = dir.join("target");
+        fs::create_dir(&target).unwrap();
+        let record = Record {
+            id: 1,
+            name: "source.txt".into(),
+            kind: "Move".into(),
+            state: State::Running,
+            done: 0,
+            total: None,
+            path: None,
+            error: String::new(),
+            at: 0,
+        };
+        let job = Job {
+            source: Source::Local(source.clone(), true),
+            folder: target.clone(),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let outcome = run(&record, &job, |_, _| {
+            let file = OpenOptions::new().write(true).open(&source).unwrap();
+            file.set_times(
+                std::fs::FileTimes::new()
+                    .set_modified(std::time::SystemTime::now() + Duration::from_secs(10)),
+            )
+            .unwrap();
+        })
+        .unwrap();
+        assert!(!outcome.source_removed && !outcome.warning.is_empty());
+        assert!(source.exists() && outcome.path.exists());
+        assert_eq!(fs::read(outcome.path).unwrap(), b"original");
+        fs::remove_dir_all(dir).unwrap();
+    }
     fn root() -> PathBuf {
         let p = std::env::temp_dir().join(format!(
             "notch-transfer-test-{}",
@@ -819,7 +1063,7 @@ mod tests {
             let _ = socket.read(&mut request);
             socket
                 .write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabcdef",
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nContent-Disposition: attachment; filename*=UTF-8''A%20recording.bin\r\nConnection: close\r\n\r\nabcdef",
                 )
                 .unwrap();
         });
@@ -838,7 +1082,8 @@ mod tests {
         server.join().unwrap();
         assert_eq!(transfers.records[0].state as u8, State::Complete as u8);
         assert_eq!(transfers.records[0].done, 6);
-        assert_eq!(fs::read(dir.join("sample.bin")).unwrap(), b"abcdef");
+        assert_eq!(fs::read(dir.join("A recording.bin")).unwrap(), b"abcdef");
+        assert_eq!(transfers.records[0].name, "A recording.bin");
         transfers.shutdown();
         let protected = fs::read(dir.join("Transfers/history.enc")).unwrap();
         let plain = crate::platform::unprotect(&protected).unwrap();
@@ -889,8 +1134,9 @@ mod tests {
             folder: target.clone(),
             cancel: Arc::new(AtomicBool::new(false)),
         };
-        let (path, _) = run(&record, &job, |_, _| {}).unwrap();
-        assert_eq!(path, target.join("source (1).txt"));
+        let outcome = run(&record, &job, |_, _| {}).unwrap();
+        assert!(outcome.source_removed);
+        assert_eq!(outcome.path, target.join("source (1).txt"));
         assert!(!source.exists());
         assert_eq!(fs::read(target.join("source.txt")).unwrap(), b"existing");
         fs::write(&source, b"original").unwrap();
