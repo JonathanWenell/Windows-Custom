@@ -470,6 +470,8 @@ pub fn metrics(ctx: &egui::Context) -> serde_json::Value {
         "attachment_preview_ready":attachment,
         "navigation_centered":pane.zip(nav).map(|(p,n)|(p.center().x-n.center().x).abs()<2.),
         "navigation_inside":pane.zip(nav).map(|(p,n)|p.expand(1.).contains_rect(n)),
+        "navigation_hover_inside":ctx.data(|d|d.get_temp::<bool>(egui::Id::new("ai-nav-hover-inside"))),
+        "navigation_pressed":ctx.data(|d|d.get_temp::<bool>(egui::Id::new("ai-nav-pressed"))),
         "pane_height":pane.map(|r|r.height()),
         "transcript_height":transcript.map(|r|r.height()),
         "transcript_width":transcript.map(|r|r.width()),

@@ -1,3 +1,8 @@
+0.39.1 · Intact button outlines
+
+- Fixed cut-off rounded button outlines on hover and press. State feedback now stays within each button’s allocated bounds, including fixed AI navigation/toolbars; button sizes, spacing and click targets are unchanged.
+- Added isolated native hover/press previews for all four AI tabs across 100%, 125%, 150% and 200% display scales.
+
 0.39.0 · A calmer place to chat
 
 - Conversation text uses a centered reading column up to 720 points wide, with 15-point body text, clearer paragraph/list spacing and full-height quote rules. Wide notches keep readable line lengths; narrow notches use all available width.

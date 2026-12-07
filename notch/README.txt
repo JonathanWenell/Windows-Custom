@@ -1,4 +1,4 @@
-WINDOWS CUSTOM · NOTCH 0.39.0 — Rust desktop companion for Windows
+WINDOWS CUSTOM · NOTCH 0.39.1 — Rust desktop companion for Windows
 
 RUN
 Double-click Run.cmd. It opens the current build, refreshes the stable Notch.exe
@@ -9,6 +9,9 @@ You can also use the per-user Windows installer and its Start menu shortcut.
 No .NET runtime, browser, web server or account is required to run Notch.
 
 WHAT'S NEW
+0.39.1 fixes button hover/press outlines being clipped at toolbar boundaries.
+Button sizes and spacing are preserved.
+
 0.39 gives AI chat a centered reading column, larger adjustable type and cleaner
 message spacing. User bubbles fit their contents; replies use the open surface.
 Model/effort controls sit in the pinned composer. You can draft during a reply,

@@ -5604,6 +5604,33 @@ Visit https://example.com for more.
 
 impl eframe::App for Notch {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.preview.is_some() {
+            if let Some(view) = self.preview_view.as_deref() {
+                if let Some(label) = ["Chat", "Overview", "Connection", "Saved"]
+                    .into_iter()
+                    .find(|label| view.contains(&format!("hover-{}", label.to_lowercase())))
+                {
+                    if let Some(rect) = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("ai-nav-target", label)))) {
+                        raw.events.retain(|event| matches!(event, egui::Event::Screenshot { .. }));
+                        raw.focused = true;
+                        let pos = rect.center();
+                        raw.events.push(egui::Event::PointerMoved(pos));
+                        if view.contains("-pressed")
+                            && !ctx.input(|i| i.pointer.primary_down())
+                            && ctx.data(|d| d.get_temp::<bool>(egui::Id::new("ai-nav-hover-inside"))) == Some(true)
+                        {
+                            raw.events.push(egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed: true,
+                                modifiers: Default::default(),
+                            });
+                        }
+                    }
+                    return;
+                }
+            }
+        }
         if self.seek_preview.is_some() {
             self.seek_preview_input(ctx, raw);
             return;
@@ -6593,6 +6620,10 @@ fn configure(ctx: &egui::Context) {
     style.visuals.widgets.inactive.weak_bg_fill = SURFACE;
     style.visuals.widgets.inactive.bg_stroke = Stroke::new(0.7_f32, Color32::from_white_alpha(12));
     style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(37, 37, 40);
+    // Fixed toolbar slots clip paint at their edges. Keep state feedback inside
+    // the hitbox rather than expanding the rounded frame into a neighbour.
+    style.visuals.widgets.hovered.expansion = 0.0;
+    style.visuals.widgets.active.expansion = 0.0;
     style.visuals.widgets.active.bg_fill = Color32::from_rgb(48, 48, 51);
     style.visuals.selection.bg_fill = Color32::from_rgb(42, 42, 45);
     style.visuals.window_corner_radius = CornerRadius::same(8);

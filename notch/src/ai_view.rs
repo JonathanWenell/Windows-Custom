@@ -11,6 +11,8 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, prefs: &mut Preferences, previ
         d.insert_temp(egui::Id::new("ai-attachment-visible"), false);
         d.insert_temp(egui::Id::new("ai-progress-groups"), 0_usize);
         d.insert_temp(egui::Id::new("ai-pane-rect"), bounds);
+        d.remove::<bool>(egui::Id::new("ai-nav-hover-inside"));
+        d.remove::<bool>(egui::Id::new("ai-nav-pressed"));
         d.remove::<egui::Rect>(egui::Id::new("ai-transcript-rect"));
         d.remove::<egui::Rect>(egui::Id::new("ai-composer-rect"));
         d.remove::<egui::Rect>(egui::Id::new("ai-reading-column"));
@@ -81,6 +83,17 @@ fn navigation(ui: &mut egui::Ui, panel: &mut Panel, widths: &[f32; 4]) {
                 .selected(selected)
                 .frame(selected),
         );
+        if ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("ai-render-preview"))).unwrap_or(false) {
+            let visuals = ui.style().interact_selectable(&response, selected);
+            let inside = ui.clip_rect().contains_rect(response.rect.expand(visuals.expansion));
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(egui::Id::new(("ai-nav-target", label)), response.rect);
+                if response.hovered() || response.is_pointer_button_down_on() {
+                    d.insert_temp(egui::Id::new("ai-nav-hover-inside"), inside);
+                    d.insert_temp(egui::Id::new("ai-nav-pressed"), response.is_pointer_button_down_on());
+                }
+            });
+        }
         if response.clicked() {
             panel.page = page;
         }
